@@ -96,11 +96,12 @@ app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null); // 기본 메뉴의 확대·새로고침 단축키가 앱 단축키와 겹치지 않게
   // 저장 안 한 내용이 있으면 닫기 전에 묻는다
   let closing = !!process.env.OFFICE_SHOT;
+  app.on('before-quit', () => { closing = true; }); // 업데이트 설치·앱 종료 때는 절대 막지 않는다(설치 프로그램이 앱을 못 끄는 문제)
   win.on('close', async (e) => {
     if (closing) return;
     e.preventDefault();
     // 저장 확인창은 앱 안 화면에서 띄운다(renderer의 __closeFlow). 취소하면 false
-    const ok = await win.webContents.executeJavaScript('window.__closeFlow()').catch(() => true);
+    const ok = await Promise.race([win.webContents.executeJavaScript('window.__closeFlow()').catch(() => true), new Promise((r) => setTimeout(() => r(null), 60000))]).then((v) => v !== false); // 화면이 멈춰 있어도 닫히게
     if (ok) { closing = true; win.close(); }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
