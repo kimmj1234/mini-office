@@ -20,6 +20,7 @@ const userDir = (n) => path.join(app.getPath('userData'), n);
 const recoveryFile = (kind) => path.join(userDir('recovery'), `untitled-${kind}.${FILTERS[kind][0].extensions[0]}`);
 const backedUp = new Set(); // 자동 저장이 처음 덮어쓰는 원본은 한 번만 따로 보관한다
 async function bytes(kind, data, file) {
+  if (kind === 'hwp' && /\.docx$/i.test(file)) return toBuffer('doc', data.map((t) => ({ t: 'p', runs: [{ t }] }))); // 한글 문서를 Word 형식으로
   if (kind !== 'paint') return toBuffer(kind, data);
   const png = nativeImage.createFromDataURL(data);
   return /\.jpe?g$/i.test(file) ? png.toJPEG(92) : png.toPNG();
@@ -41,7 +42,7 @@ ipcMain.handle('save', async (e, { kind, file, data, saveAs, auto }) => {
     fs.writeFileSync(file, await bytes(kind, data, file));
     if (!auto) fs.rmSync(recoveryFile(kind), { force: true });
     return { file };
-  } catch (err) { return { error: String(err.message || err) }; }
+  } catch (err) { return { error: String(err.message || err), code: err.code }; }
 });
 ipcMain.handle('ask', async (e, { message, detail }) => process.env.OFFICE_ASK ? +process.env.OFFICE_ASK : (await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), { type: 'warning', buttons: ['저장', '저장 안 함', '취소'], defaultId: 0, cancelId: 2, noLink: true, message, detail })).response);
 ipcMain.handle('recovery:list', () => Object.keys(FILTERS).filter((k) => fs.existsSync(recoveryFile(k))).map((k) => ({ kind: k, t: fs.statSync(recoveryFile(k)).mtimeMs })));
@@ -82,10 +83,11 @@ function setupUpdate() {
   if (!app.isPackaged) return;
   const { autoUpdater } = require('electron-updater');
   autoUpdater.on('error', () => {}); // 오프라인 등은 조용히 넘어간다
-  autoUpdater.on('update-downloaded', async (info) => {
-    const r = await dialog.showMessageBox(win, { type: 'info', buttons: ['지금 다시 시작', '나중에'], defaultId: 0, message: `새 버전 ${info.version} 이(가) 준비됐습니다`, detail: '다시 시작하면 업데이트가 설치됩니다. 저장하지 않은 내용은 먼저 저장하세요. "나중에"를 고르면 앱을 닫을 때 설치됩니다.' });
-    if (r.response === 0) autoUpdater.quitAndInstall(true, true);
-  });
+  autoUpdater.autoInstallOnAppQuit = true; // '나중에'를 골라도 앱을 끌 때 자동 설치
+  const tell = (d) => { if (win && !win.isDestroyed()) win.webContents.send('update', d); };
+  autoUpdater.on('update-available', (i) => tell({ state: 'downloading', version: i.version }));
+  autoUpdater.on('update-downloaded', (i) => tell({ state: 'ready', version: i.version }));
+  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall(true, true));
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
   check(); setInterval(check, 6 * 3600 * 1000);
 }

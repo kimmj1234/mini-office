@@ -50,19 +50,29 @@ const DocxHtml = (() => {
         if (c.localName === 't') inner += esc(c.textContent);
         else if (c.localName === 'tab') inner += '&emsp;';
         else if (c.localName === 'br' || c.localName === 'cr') inner += '<br>';
-        else if (c.localName === 'drawing') inner += imageHTML(c);
+        else if (['drawing', 'pict', 'object', 'AlternateContent'].includes(c.localName)) inner += imageHTML(c);
       }
       if (!inner) return '';
       return css.length ? `<span style="${css.join(';')}">${open}${inner}${close}</span>` : open + inner + close;
     }
+    // 그림: DrawingML(w:drawing, AlternateContent 안 포함) 또는 옛 VML(w:pict). 한 묶음에서 첫 그림만 쓴다
     function imageHTML(dr) {
       const blip = dr.getElementsByTagName('a:blip')[0];
-      const id = blip && (blip.getAttribute('r:embed') || blip.getAttribute('r:link'));
+      let id, w = 0, h = 0;
+      if (blip) {
+        id = blip.getAttribute('r:embed') || blip.getAttribute('r:link');
+        const ext = dr.getElementsByTagName('wp:extent')[0];
+        if (ext) { w = Math.round(+ext.getAttribute('cx') / 9525); h = Math.round(+ext.getAttribute('cy') / 9525); }
+      } else {
+        const vi = dr.getElementsByTagName('v:imagedata')[0];
+        if (!vi) return '';
+        id = vi.getAttribute('r:id') || vi.getAttribute('o:relid');
+        const st = (dr.getElementsByTagName('v:shape')[0] || dr).getAttribute('style') || '', n = (k) => { const m = new RegExp(k + ':\\s*([\\d.]+)(pt|px)?').exec(st); return m ? Math.round(+m[1] * (m[2] === 'pt' ? 4 / 3 : 1)) : 0; };
+        w = n('width'); h = n('height');
+      }
       const src = id && raw.media[id];
       if (!src) return '';
-      const ext = dr.getElementsByTagName('wp:extent')[0];
-      const w = ext ? Math.round(+ext.getAttribute('cx') / 9525) : 0, h = ext ? Math.round(+ext.getAttribute('cy') / 9525) : 0;
-      return `<img src="${esc(src)}"${w > 0 && w < 5000 ? ` width="${w}" height="${h}"` : ''}>`;
+      return `<img src="${esc(src)}"${w > 0 && w < 5000 && h > 0 ? ` width="${w}" height="${h}"` : ''}>`;
     }
     function inlineHTML(p) {
       let out = '';

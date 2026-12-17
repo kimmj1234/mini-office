@@ -103,8 +103,37 @@ const Ed = (() => {
     $('#cnt').textContent = `글자 ${t.replace(/\n/g, '').length} · 공백 제외 ${t.replace(/\s/g, '').length} · 단어 ${(t.match(/\S+/g) || []).length}`;
   }
 
+  // 그림 선택: 누르면 크기 조정 막대와 모서리 손잡이가 나온다
+  let selImg = null, ibar = null, ihd = null;
+  function clearImg() { if (selImg) selImg.classList.remove('imgsel'); selImg = null; ibar && ibar.remove(); ihd && ihd.remove(); ibar = ihd = null; }
+  function placeImg() {
+    if (!selImg || !selImg.isConnected) return clearImg();
+    const r = selImg.getBoundingClientRect();
+    ibar.style.left = Math.max(8, r.left) + 'px'; ibar.style.top = r.bottom + 10 + 'px';
+    ihd.style.left = r.right - 7 + 'px'; ihd.style.top = r.bottom - 7 + 'px';
+  }
+  function sizeImg(wpx) {
+    const ar = (selImg.naturalHeight || 1) / (selImg.naturalWidth || 1);
+    wpx = Math.max(16, Math.min(1200, Math.round(wpx)));
+    selImg.removeAttribute('style'); selImg.classList.add('imgsel'); selImg.width = wpx; selImg.height = Math.round(wpx * ar);
+    window.markDirty && window.markDirty(); placeImg();
+  }
+  function pickImg(img) {
+    clearImg(); selImg = img; img.classList.add('imgsel');
+    const pw = page.clientWidth - 168, B = (t, f, tip) => UI.mk('button', { textContent: t, title: tip, onmousedown: (e) => e.preventDefault(), onclick: f });
+    const num = UI.mk('input', { type: 'number', min: 16, max: 1200, value: Math.round(img.width), title: '너비(px)', onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter') sizeImg(+num.value || img.width); } });
+    ibar = UI.mk('div', { id: 'imgbar' }, ...[25, 50, 75, 100].map((p) => B(p + '%', () => sizeImg((pw * p) / 100), '문서 너비의 ' + p + '%')), B('원본', () => sizeImg(img.naturalWidth), '원래 크기'), num, B('삭제', () => { const im = selImg; clearImg(); im.remove(); window.markDirty && window.markDirty(); }, '그림 지우기'));
+    ihd = UI.mk('div', { id: 'imgh', title: '끌어서 크기 조정' });
+    ihd.onpointerdown = (e) => {
+      e.preventDefault(); const x0 = e.clientX, w0 = img.width;
+      const mv = (m) => sizeImg(w0 + m.clientX - x0), up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); num.value = Math.round(img.width); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up);
+    };
+    document.body.append(ibar, ihd); placeImg();
+  }
+
   function draw(k, data, stage_, tools_) {
-    kind = k; saved = null;
+    kind = k; saved = null; clearImg();
     stage_.className = '';
     const r1 = UI.row(), r2 = UI.row(), r3 = UI.row();
     const fam = ['Pretendard Variable', '맑은 고딕', '굴림', '돋움', '바탕', '궁서', 'Noto Sans KR', 'Nanum Gothic', 'IBM Plex Sans KR', 'Gowun Dodum', 'Noto Serif KR', 'Nanum Myeongjo', 'Gowun Batang', 'Song Myung', 'Black Han Sans', 'Do Hyeon', 'Jua', 'Gaegu', 'Hi Melody', 'Nanum Pen Script', 'Nanum Brush Script', 'Sunflower', 'Yeon Sung', 'Cute Font', 'East Sea Dokdo', 'Stylish', 'Poor Story', 'Gamja Flower', 'Single Day', 'Dokdo', 'Kirang Haerang', 'Gugi', 'Hahmlet', 'Arial', 'Times New Roman', 'Courier New'];
@@ -149,6 +178,8 @@ const Ed = (() => {
     page = UI.mk('div', { className: 'page ' + k, id: 'page', contentEditable: 'true', spellcheck: false });
     page.innerHTML = k === 'doc' ? data || '<p><br></p>' : (data.length ? data : ['']).map((t) => `<div>${escH(t) || '<br>'}</div>`).join('');
     page.addEventListener('input', count);
+    page.addEventListener('click', (e) => { if (e.target.tagName === 'IMG') pickImg(e.target); else clearImg(); });
+    page.addEventListener('input', clearImg); stage_.addEventListener('scroll', placeImg); addEventListener('resize', placeImg);
     page.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[href]'); if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); api.external(a.href); } else if (a) msg('Ctrl + 클릭으로 링크를 엽니다'); });
     if (k === 'hwp') page.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
     stage_.append(page); count();
@@ -173,7 +204,7 @@ const Ed = (() => {
     if (tag === 'IMG') {
       let w = n.width || n.naturalWidth || 200, h = n.height || n.naturalHeight || 150;
       if (w > 600) { h = Math.round((h * 600) / w); w = 600; }
-      out.push({ img: n.src, w, h }); return;
+      out.push({ img: asPng(n), w, h }); return;
     }
     const s = { ...st }, td = cs.textDecorationLine || cs.textDecoration || '';
     if (tag === 'B' || tag === 'STRONG' || /^(bold|[6-9]00)$/.test(cs.fontWeight)) s.b = 1;
@@ -190,6 +221,11 @@ const Ed = (() => {
     if (tag === 'A') { const h = n.getAttribute('href') || ''; if (/^(https?:|mailto:)/i.test(h)) s.link = h; }
     n.childNodes.forEach((c) => inline(c, s, out));
   }
+  // docx는 png·jpg·gif만 담을 수 있어서 webp·bmp·svg 그림은 png로 바꿔 저장한다
+  const asPng = (img) => {
+    if (/^data:image\/(png|jpeg|gif);base64,/.test(img.src)) return img.src;
+    try { const c = document.createElement('canvas'); c.width = img.naturalWidth || 200; c.height = img.naturalHeight || 150; c.getContext('2d').drawImage(img, 0, 0); return c.toDataURL('image/png'); } catch { return ''; }
+  };
   const BLOCK = /^(P|H[1-6]|DIV|BLOCKQUOTE|PRE|UL|OL|TABLE)$/;
   function attrs(el, ctx) {
     const a = { ...ctx }, cs = el.style;
@@ -314,11 +350,24 @@ async function openFile(file) {
   if (!(await proceed())) return;
   show(r.kind, r.data, r.file); addRecent(r.file, r.kind); msg('열었습니다', 'info');
 }
+// 새 버전 알림(자동으로 내려받은 뒤 다시 시작을 묻는다)
+api.onUpdate((d) => {
+  let bar = $('#updbar');
+  if (d.state === 'downloading') return toast(`새 버전 ${d.version}을(를) 내려받는 중입니다`, 'info');
+  if (!bar) { bar = UI.mk('div', { id: 'updbar' }); document.body.append(bar); }
+  bar.innerHTML = '';
+  bar.append(UI.mk('span', { textContent: `새 버전 ${d.version}이(가) 준비됐습니다` }),
+    UI.mk('button', { className: 'pri', textContent: '지금 다시 시작', onclick: async () => { if (await proceed()) api.installUpdate(); } }),
+    UI.mk('button', { textContent: '나중에(종료할 때 자동 설치)', onclick: () => bar.remove() }));
+});
 async function save(saveAs) {
   if (!cur.kind) { msg('먼저 문서를 만들거나 열어 주세요'); return false; }
   const my = rev, r = await api.save({ kind: cur.kind, file: cur.file, data: collect(), saveAs });
   if (!r) return false;
-  if (r.error) { msg('저장 실패: ' + r.error, 'err'); return false; }
+  if (r.error) {
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(r.code)) { msg('다른 프로그램에서 열려 있거나 쓸 수 없는 위치입니다. 다른 이름으로 저장합니다', 'err'); return saveAs ? false : save(true); }
+    msg('저장 실패: ' + r.error, 'err'); return false;
+  }
   cur.file = r.file; if (my === rev) dirty = false; addRecent(r.file, cur.kind); title(r.file); msg('저장했습니다: ' + r.file, 'ok');
   return true;
 }

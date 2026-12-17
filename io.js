@@ -5,7 +5,7 @@ const JSZip = require('jszip');
 const FILTERS = {
   doc: [{ name: 'Word 문서', extensions: ['docx'] }],
   slide: [{ name: '프레젠테이션', extensions: ['pptx'] }],
-  hwp: [{ name: '한글 문서(hwpx)', extensions: ['hwpx'] }],
+  hwp: [{ name: '한글 문서(hwpx)', extensions: ['hwpx'] }, { name: 'Word 문서(docx) — 한글이 없는 사람에게 보낼 때', extensions: ['docx'] }],
   sheet: [{ name: '통합 문서', extensions: ['xlsx'] }],
   paint: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg'] }],
   vector: [{ name: 'SVG 벡터 그래픽', extensions: ['svg'] }],
@@ -17,7 +17,9 @@ const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quo
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const texts = (xml, re) => [...xml.matchAll(re)].map((m) => unesc(m[1])).join('');
 const bySeq = (a, b) => a.replace(/\D/g, '') - b.replace(/\D/g, '');
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml' };
+// 관계 파일의 Target(상대 경로 또는 /word/... 절대 경로)을 zip 안 경로로
+const partPath = (base, t) => path.posix.normalize(t.startsWith('/') ? t.slice(1) : base + t);
 const NUM = /^-?(0|[1-9]\d*)(\.\d+)?$/;
 const hex = (argb) => (argb && argb.length >= 6 ? argb.slice(-6).toUpperCase() : undefined);
 
@@ -52,7 +54,7 @@ async function readDocx(buf) {
     if (!id || !t) continue;
     if (ty.endsWith('/hyperlink')) raw.rels[id] = t;
     else if (ty.endsWith('/image')) {
-      const f = zip.file(path.posix.normalize('word/' + t)), mime = MIME[path.extname(t).slice(1).toLowerCase()];
+      const f = zip.file(partPath('word/', t)), mime = MIME[path.extname(t).slice(1).toLowerCase()];
       if (f && mime) raw.media[id] = `data:${mime};base64,` + (await f.async('base64'));
     }
   }
@@ -61,7 +63,7 @@ async function readDocx(buf) {
 }
 
 async function readSlides(zip, names) {
-  const out = [];
+  const out = [], pres = zip.file('ppt/presentation.xml') ? await zip.file('ppt/presentation.xml').async('string') : '', sz = pres.match(/<p:sldSz cx="(\d+)" cy="(\d+)"/), size = { cx: sz ? +sz[1] : 9144000, cy: sz ? +sz[2] : 5143500 };
   for (const n of names.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort(bySeq)) {
     const num = n.match(/(\d+)\.xml$/)[1];
     const xml = await zip.file(n).async('string');
@@ -69,15 +71,20 @@ async function readSlides(zip, names) {
     const s = { title: paras[0] || '', body: paras.slice(1), notes: '', bg: '#' + (hex((xml.match(/<p:bg>[\s\S]*?<a:srgbClr val="([0-9A-Fa-f]{6})"/) || [])[1]) || 'FFFFFF'), imgs: [] };
     const nf = zip.file(`ppt/notesSlides/notesSlide${num}.xml`);
     if (nf) s.notes = [...(await nf.async('string')).matchAll(/<a:p[ >][\s\S]*?<\/a:p>/g)].map((m) => texts(m[0], /<a:t[^>]*>([\s\S]*?)<\/a:t>/g)).filter((t) => t && !/^\d+$/.test(t)).join('\n');
-    const rels = zip.file(`ppt/slides/_rels/slide${num}.xml.rels`);
+    const rels = zip.file(`ppt/slides/_rels/slide${num}.xml.rels`), media = {};
     if (rels) {
       for (const m of (await rels.async('string')).matchAll(/<Relationship [^>]*>/g)) {
-        const t = m[0].match(/Target="([^"]+)"/), ty = m[0].match(/Type="([^"]+)"/);
-        if (!t || !ty || !ty[1].endsWith('/image')) continue;
-        const f = zip.file(path.posix.normalize('ppt/slides/' + t[1]));
-        const mime = MIME[path.extname(t[1]).slice(1).toLowerCase()];
-        if (f && mime) s.imgs.push(`data:${mime};base64,` + (await f.async('base64')));
+        const id = m[0].match(/\bId="([^"]+)"/), t = m[0].match(/Target="([^"]+)"/), ty = m[0].match(/Type="([^"]+)"/);
+        if (!id || !t || !ty || !ty[1].endsWith('/image')) continue;
+        const f = zip.file(partPath('ppt/slides/', t[1])), mime = MIME[path.extname(t[1]).slice(1).toLowerCase()];
+        if (f && mime) media[id[1]] = `data:${mime};base64,` + (await f.async('base64'));
       }
+    }
+    // 그림: 슬라이드 위에서의 위치·크기를 슬라이드 크기에 대한 비율로 읽는다(<p:pic> 순서 = 앞뒤 순서)
+    for (const m of xml.matchAll(/<p:pic>[\s\S]*?<\/p:pic>/g)) {
+      const id = m[0].match(/r:embed="([^"]+)"/), off = m[0].match(/<a:off x="(-?\d+)" y="(-?\d+)"/), ext = m[0].match(/<a:ext cx="(\d+)" cy="(\d+)"/);
+      if (!id || !media[id[1]]) continue;
+      s.imgs.push(off && ext ? { d: media[id[1]], x: +off[1] / size.cx, y: +off[2] / size.cy, w: +ext[1] / size.cx, h: +ext[2] / size.cy } : media[id[1]]);
     }
     out.push(s);
   }
@@ -125,6 +132,7 @@ async function hwpxBuffer(paras) {
 }
 
 // ---- docx 저장: 블록 {t:'p'|'table'} 목록 ----
+const clean = (t) => String(t ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''); // XML 1.0에서 쓸 수 없는 글자
 function docBuffer(blocks) {
   const D = require('docx');
   const HL = [null, D.HeadingLevel.HEADING_1, D.HeadingLevel.HEADING_2, D.HeadingLevel.HEADING_3, D.HeadingLevel.HEADING_4, D.HeadingLevel.HEADING_5, D.HeadingLevel.HEADING_6];
@@ -137,7 +145,7 @@ function docBuffer(blocks) {
       return new D.ImageRun({ type: m[1] === 'jpeg' ? 'jpg' : m[1], data: Buffer.from(m[2], 'base64'), transformation: { width: r.w || 200, height: r.h || 150 } });
     }
     const tr = new D.TextRun({
-      text: r.t, bold: r.b, italics: r.i, underline: r.u ? {} : undefined, strike: r.s, subScript: r.sub, superScript: r.sup,
+      text: clean(r.t), bold: r.b, italics: r.i, underline: r.u ? {} : undefined, strike: r.s, subScript: r.sub, superScript: r.sup,
       color: r.link ? '0563C1' : r.color, size: r.sz ? Math.round(r.sz * 2) : undefined, font: r.font,
       shading: r.hl ? { type: D.ShadingType.CLEAR, fill: r.hl, color: 'auto' } : undefined,
     });
@@ -151,8 +159,10 @@ function docBuffer(blocks) {
     spacing: p.lh ? { line: Math.round(240 * p.lh) } : undefined,
     children: p.runs.map(run),
   });
+  // 표 칸 안에는 문단과 겹친 표가 들어갈 수 있고, 칸은 반드시 문단으로 끝나야 Word가 연다
+  const cellKids = (cell) => { const k = cell.map((x) => block(x)); if (!k.length || !(k.at(-1) instanceof D.Paragraph)) k.push(new D.Paragraph('')); return k; };
   const block = (b) => b.t === 'table'
-    ? new D.Table({ width: { size: 100, type: D.WidthType.PERCENTAGE }, rows: b.rows.map((row) => new D.TableRow({ children: row.map((cell) => new D.TableCell({ children: cell.length ? cell.map(para) : [new D.Paragraph('')] })) })) })
+    ? new D.Table({ width: { size: 9000, type: D.WidthType.DXA }, rows: b.rows.map((row) => new D.TableRow({ children: row.map((cell) => new D.TableCell({ children: cellKids(cell) })) })) })
     : para(b);
   const lv = (fmt, txt) => [0, 1, 2].map((level) => ({ level, format: fmt, text: fmt === 'bullet' ? txt : `%${level + 1}.`, alignment: D.AlignmentType.LEFT, style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } } }));
   const doc = new D.Document({
@@ -172,10 +182,11 @@ async function slideBuffer(slides) {
     const color = (s.color || '#222222').replace('#', '');
     const align = s.align || 'left';
     sl.addText(s.title || '', { x: 0.6, y: 0.4, w: 8.8, h: 1, fontSize: s.tsz || 32, bold: true, color, align });
-    sl.addText((s.body || []).map((t) => ({ text: t, options: { bullet: true, breakLine: true } })), { x: 0.6, y: 1.6, w: 8.8, h: s.imgs?.length ? 2.2 : 3.6, fontSize: s.bsz || 20, valign: 'top', color, align });
-    (s.imgs || []).slice(0, 4).forEach((d, i) => {
-      const m = /^data:(image\/(?:png|jpeg|gif));base64,(.+)$/.exec(d);
-      if (m) sl.addImage({ data: `${m[1]};base64,${m[2]}`, x: 0.6 + i * 2.2, y: 3.9, w: 2, h: 1.4, sizing: { type: 'contain', w: 2, h: 1.4 } });
+    sl.addText((s.body || []).map((t) => ({ text: t, options: { bullet: true, breakLine: true } })), { x: 0.6, y: 1.6, w: 8.8, h: 3.6, fontSize: s.bsz || 20, valign: 'top', color, align });
+    (s.imgs || []).forEach((v, i) => { // 그림: 비율 좌표 → 인치(슬라이드 10 x 5.625)
+      const m = typeof v === 'string' ? { d: v, x: 0.06 + (i % 4) * 0.22, y: 0.69, w: 0.2, h: 0.25 } : v;
+      const g = /^data:(image\/(?:png|jpeg|gif));base64,(.+)$/.exec(m.d || '');
+      if (g) sl.addImage({ data: `${g[1]};base64,${g[2]}`, x: m.x * 10, y: m.y * 5.625, w: m.w * 10, h: m.h * 5.625 });
     });
     if (s.notes) sl.addNotes(s.notes);
   }
@@ -189,7 +200,8 @@ async function sheetBuffer(data) {
     sh.rows.forEach((row, r) => row.forEach((raw, c) => {
       if (raw === '' || raw == null) return;
       const cell = ws.getCell(r + 1, c + 1);
-      cell.value = raw.startsWith('=') && raw.length > 1 ? { formula: raw.slice(1) } : NUM.test(raw) ? Number(raw) : raw;
+      const cached = sh.vals && sh.vals[r + ',' + c];
+      cell.value = raw.startsWith('=') && raw.length > 1 ? (cached === undefined ? { formula: raw.slice(1) } : { formula: raw.slice(1), result: cached }) : NUM.test(raw) ? Number(raw) : raw;
     }));
     for (const [k, s] of Object.entries(sh.st || {})) {
       const [r, c] = k.split(',').map(Number);

@@ -368,7 +368,10 @@ const Sheet = (() => {
     return { sheets: M.sheets.map((sh) => {
       const rows = sh.rows.map((r) => Array.from(r || [], (v) => v ?? ''));
       while (rows.length && rows.at(-1).every((v) => v === '')) rows.pop();
-      return { name: sh.name, rows: rows.map((r) => { let n = r.length; while (n && r[n - 1] === '') n--; return r.slice(0, n); }), st: sh.st, cw: sh.cw };
+      // 수식의 계산 결과도 함께 저장한다(수식을 다시 계산하지 않는 뷰어·미리보기에서도 값이 보이게)
+      const keep = S, vals = {}; S = sh;
+      try { rows.forEach((r, ri) => r.forEach((v, ci) => { if (typeof v === 'string' && v.length > 1 && v[0] === '=') { try { const x = valueAt(ci, ri, new Set()); if (typeof x === 'number' && Number.isFinite(x) || typeof x === 'string' || typeof x === 'boolean') vals[ri + ',' + ci] = x; } catch { /* 오류 값은 저장하지 않는다 */ } } })); } finally { S = keep; }
+      return { name: sh.name, rows: rows.map((r) => { let n = r.length; while (n && r[n - 1] === '') n--; return r.slice(0, n); }), st: sh.st, cw: sh.cw, vals };
     }) };
   }
   return { draw, collect, evaluate, undo: () => doUndo(), redo: () => doRedo() };
