@@ -2,8 +2,17 @@
 const Slides = (() => {
   const blank = () => ({ title: '', body: [], notes: '', bg: '#FFFFFF', color: '#222222', align: 'left', tsz: 32, bsz: 20, imgs: [] });
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  let L, sel, root, noteBox;
+  let L, sel, root, noteBox, H = { u: [], r: [], t: 0 };
   const cur = () => L[sel];
+  // 되돌리기 기록: 바꾸기 직전 상태를 저장한다. 글자 입력은 0.7초 안에 이어지면 한 단계로 묶는다.
+  const state = () => JSON.stringify({ L, sel });
+  const P = () => { window.markDirty && window.markDirty(); H.u.push(state()); if (H.u.length > 60) H.u.shift(); H.r = []; H.t = 0; };
+  const typed = () => { if (Date.now() - H.t > 700) P(); H.t = Date.now(); };
+  const restore = (j) => { const o = JSON.parse(j); L = o.L; sel = Math.min(o.sel, L.length - 1); render(); };
+  const undo = () => { if (!H.u.length) return; H.r.push(state()); restore(H.u.pop()); };
+  const redo = () => { if (!H.r.length) return; H.u.push(state()); restore(H.r.pop()); };
+  const add = () => { P(); L.splice(sel + 1, 0, { ...blank(), bg: cur().bg, color: cur().color }); sel++; render(); };
+  const dup = () => { P(); L.splice(sel + 1, 0, JSON.parse(JSON.stringify(cur()))); sel++; render(); };
 
   // 슬라이드 한 장의 HTML (편집 화면·썸네일·발표 공용)
   function slideHTML(s, editable) {
@@ -18,31 +27,33 @@ const Slides = (() => {
 
   function draw(data, stage, tools) {
     L = (data && data.length ? data : [blank()]).map((s) => ({ ...blank(), ...s, body: [...(s.body || [])], imgs: [...(s.imgs || [])] }));
-    sel = 0;
+    sel = 0; H = { u: [], r: [], t: 0 };
     stage.className = '';
     stage.innerHTML = '<div id="slides"><div id="thumbs"></div><div id="center"><div id="canvas"></div><textarea id="notes" placeholder="발표자 노트"></textarea></div></div>';
     root = stage; noteBox = root.querySelector('#notes');
+    noteBox.addEventListener('beforeinput', typed);
     noteBox.oninput = () => { cur().notes = noteBox.value; };
     toolbar(tools); render();
   }
 
   function toolbar(t) {
-    const B = UI.btn, set = (k, v) => { cur()[k] = v; renderMain(); renderThumbs(); };
+    const B = UI.btn, set = (k, v) => { P(); cur()[k] = v; renderMain(); renderThumbs(); };
     const sizes = (arr) => arr.map((n) => [n, n + 'pt']);
     const tsz = UI.sel([['', '제목 크기'], ...sizes([24, 28, 32, 40, 48, 60])], (v) => set('tsz', +v), '제목 글자 크기');
     const bsz = UI.sel([['', '본문 크기'], ...sizes([14, 16, 18, 20, 24, 28, 32])], (v) => set('bsz', +v), '본문 글자 크기');
     const I = UI.ib;
     t.append(
-      I('plus', () => { L.splice(sel + 1, 0, { ...blank(), bg: cur().bg, color: cur().color }); sel++; render(); }, '새 슬라이드', '새 슬라이드'),
-      I('copy', () => { L.splice(sel + 1, 0, JSON.parse(JSON.stringify(cur()))); sel++; render(); }, '슬라이드 복제'),
-      I('trash', () => { if (L.length > 1) { L.splice(sel, 1); sel = Math.max(0, sel - 1); render(); } }, '슬라이드 삭제'),
-      I('up', () => { if (sel > 0) { [L[sel - 1], L[sel]] = [L[sel], L[sel - 1]]; sel--; render(); } }, '위로 이동'),
-      I('down', () => { if (sel < L.length - 1) { [L[sel + 1], L[sel]] = [L[sel], L[sel + 1]]; sel++; render(); } }, '아래로 이동'), UI.sep(),
+      I('undo', undo, '되돌리기 (Ctrl+Z)'), I('redo', redo, '다시 실행 (Ctrl+Y)'), UI.sep(),
+      I('plus', add, '새 슬라이드', '새 슬라이드'),
+      I('copy', dup, '슬라이드 복제'),
+      I('trash', () => { if (L.length > 1) { P(); L.splice(sel, 1); sel = Math.max(0, sel - 1); render(); } }, '슬라이드 삭제'),
+      I('up', () => { if (sel > 0) { P(); [L[sel - 1], L[sel]] = [L[sel], L[sel - 1]]; sel--; render(); } }, '위로 이동'),
+      I('down', () => { if (sel < L.length - 1) { P(); [L[sel + 1], L[sel]] = [L[sel], L[sel + 1]]; sel++; render(); } }, '아래로 이동'), UI.sep(),
       UI.color('fill', '#ffffff', (v) => set('bg', v), '배경색'), UI.color('fontcolor', '#222222', (v) => set('color', v), '글자색'), tsz, bsz, UI.sep(),
       I('alignl', () => set('align', 'left'), '왼쪽 맞춤'), I('alignc', () => set('align', 'center'), '가운데 맞춤'), I('alignr', () => set('align', 'right'), '오른쪽 맞춤'), UI.sep(),
       I('image', () => {
         if (cur().imgs.length >= 4) return msgOut('슬라이드당 그림은 4개까지입니다');
-        UI.pickImage((d, err) => { if (err) return msgOut(err); cur().imgs.push(d); renderMain(); renderThumbs(); });
+        UI.pickImage((d, err) => { if (err) return msgOut(err); P(); cur().imgs.push(d); renderMain(); renderThumbs(); });
       }, '그림 넣기', '그림'), UI.sep(),
       I('play', () => present(sel), '발표 시작 (F5)', '발표'),
     );
@@ -71,9 +82,10 @@ const Slides = (() => {
       s.body = (li.length ? li.map((x) => x.innerText) : ul.innerText.split('\n')).map((x) => x.trim()).filter(Boolean);
       renderThumbs();
     };
+    c.querySelector('.t').addEventListener('beforeinput', typed); c.querySelector('.b').addEventListener('beforeinput', typed);
     c.querySelector('.t').oninput = sync; c.querySelector('.b').oninput = sync;
     c.querySelector('.t').onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
-    c.querySelectorAll('.im i').forEach((x) => { x.onclick = () => { cur().imgs.splice(+x.dataset.i, 1); renderMain(); renderThumbs(); }; });
+    c.querySelectorAll('.im i').forEach((x) => { x.onclick = () => { P(); cur().imgs.splice(+x.dataset.i, 1); renderMain(); renderThumbs(); }; });
   }
 
   // ---------- 발표 모드 ----------
@@ -98,7 +110,6 @@ const Slides = (() => {
     show(); ov.focus();
     ov.requestFullscreen?.().catch(() => {});
   }
-  document.addEventListener('keydown', (e) => { if (e.key === 'F5' && root && document.body.contains(root.querySelector('#slides') || document.body) && L && !document.querySelector('.pres') && document.querySelector('#slides')) { e.preventDefault(); present(sel); } });
 
-  return { draw, collect: () => L };
+  return { draw, collect: () => L, undo, redo, add, dup, present: () => L && present(sel) };
 })();

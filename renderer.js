@@ -1,7 +1,30 @@
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), tools = $('#tools');
 let cur = { kind: null, file: null };
-const msg = (t) => { $('#status').textContent = t; };
+// 알림: 하단 상태줄 + (kind가 있으면) 떠 있는 알림
+const msg = (t, kind) => { $('#status').textContent = t; if (kind) toast(t, kind); };
+function toast(t, kind = 'ok') {
+  let box = $('#toasts'); if (!box) { box = UI.mk('div', { id: 'toasts' }); document.body.append(box); }
+  const el = UI.mk('div', { className: 'toast ' + kind }, UI.mk('i', { textContent: kind === 'err' ? '!' : kind === 'info' ? 'i' : '✓' }), UI.mk('span', { textContent: t }));
+  box.append(el); setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, kind === 'err' ? 4500 : 2200);
+}
+// 저장 확인창. 0=저장 1=저장 안 함 2=취소
+function askSave(name) {
+  if (window.__askAnswer !== undefined) return Promise.resolve(window.__askAnswer); // 자동 시험용
+  return new Promise((res) => {
+    const done = (v) => { back.remove(); document.removeEventListener('keydown', key, true); res(v); };
+    const b = (cls, text, v) => UI.mk('button', { className: cls, textContent: text, onclick: () => done(v) });
+    const save = b('pri', '저장', 0);
+    const back = UI.mk('div', { className: 'dlg-back' }, UI.mk('div', { className: 'dlg', role: 'alertdialog' },
+      Object.assign(UI.mk('div', { className: 'di' }), { innerHTML: Icons.svg('save') }),
+      UI.mk('h3', { textContent: `"${name}"의 변경 내용을 저장할까요?` }),
+      UI.mk('p', { textContent: '저장하지 않으면 마지막 저장 이후에 바꾼 내용이 사라집니다.' }),
+      UI.mk('div', { className: 'db' }, save, b('dng', '저장 안 함', 1), b('', '취소', 2)),
+      UI.mk('div', { className: 'dk', textContent: 'Enter 저장 · Esc 취소' })));
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(2); } else if (e.key === 'Enter' && !/BUTTON/.test(e.target.tagName)) { e.preventDefault(); done(0); } e.stopPropagation(); };
+    document.addEventListener('keydown', key, true); document.body.append(back); save.focus();
+  });
+}
 const base = (f) => f.split(/[\\/]/).pop();
 const escH = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -210,14 +233,14 @@ const Ed = (() => {
   }
   const collectDoc = () => { const b = blocksOf(page); return b.length ? b : [{ t: 'p', runs: [{ t: '' }] }]; };
   const collectText = () => [...page.childNodes].map((n) => (n.nodeType === 3 ? n.nodeValue : (n.innerText ?? n.textContent).replace(/\n$/, '')));
-  return { draw, collect: () => (kind === 'doc' ? collectDoc() : collectText()), count };
+  return { draw, collect: () => (kind === 'doc' ? collectDoc() : collectText()), count, exec: ex, undo: () => ex('undo'), redo: () => ex('redo') };
 })();
 
 // ================= 앱 공통 =================
 function show(kind, data, file) {
   cur = { kind, file: file || null };
   document.body.dataset.app = kind;
-  tools.innerHTML = ''; stage.innerHTML = ''; $('#cnt').textContent = '';
+  tools.innerHTML = ''; stage.innerHTML = ''; stage.className = ''; $('#cnt').textContent = '';
   if (kind === 'doc' && data && typeof data === 'object') {
     let html = data.html;
     try { if (data.raw) html = DocxHtml.convert(data.raw); } catch (e) { console.warn('서식 변환 실패, 기본 변환 사용:', e); }
@@ -225,71 +248,111 @@ function show(kind, data, file) {
   }
   if (kind === 'doc' || kind === 'hwp') Ed.draw(kind, data, stage, tools);
   else if (kind === 'slide') Slides.draw(data, stage, tools);
-  else Sheet.draw(data, stage, tools);
-  title(file);
+  else if (kind === 'sheet') Sheet.draw(data, stage, tools);
+  else EDITORS[kind].draw(data, stage, tools);
+  dirty = false; title(file);
 }
 // ---------- 홈 화면 ----------
-const KINDS = { doc: ['문서', '.docx', '#2f6bff', 'appdoc'], slide: ['프레젠테이션', '.pptx', '#f0592b', 'appslide'], hwp: ['한글', '.hwpx', '#12a08a', 'apphwp'], sheet: ['표 계산', '.xlsx', '#1f9d55', 'appsheet'] };
+const KINDS = { doc: ['문서', '.docx', '#2f6bff', 'appdoc'], slide: ['프레젠테이션', '.pptx', '#f0592b', 'appslide'], hwp: ['한글', '.hwpx', '#12a08a', 'apphwp'], sheet: ['표 계산', '.xlsx', '#1f9d55', 'appsheet'], paint: ['이미지 편집', '.png .jpg', '#8b5cf6', 'appimg'], vector: ['벡터 그래픽', '.svg', '#e0457b', 'appvec'], cad: ['도면 (CAD)', '.dxf', '#3d4f6b', 'appcad'] };
 const recents = () => { try { return JSON.parse(localStorage.getItem('recent')) || []; } catch { return []; } };
 const addRecent = (file, kind) => { if (file) localStorage.setItem('recent', JSON.stringify([{ file, kind, t: Date.now() }, ...recents().filter((x) => x.file !== file)].slice(0, 10))); };
 const ago = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? m + '분 전' : m < 1440 ? Math.floor(m / 60) + '시간 전' : Math.floor(m / 1440) + '일 전'; };
 function home() {
-  cur = { kind: null, file: null };
+  cur = { kind: null, file: null }; dirty = false;
   document.body.dataset.app = 'home';
   tools.innerHTML = ''; stage.innerHTML = ''; $('#cnt').textContent = ''; title(null); document.title = '홈';
   const rc = recents();
   stage.innerHTML = `<div id="home">
     <h2>새로 만들기</h2>
     <div class="cards">${Object.entries(KINDS).map(([k, [n, ext, c, ic]]) => `<button class="card" data-k="${k}" style="--c:${c}"><div class="ci">${Icons.svg(ic)}</div><b>${n}</b><span>${ext}</span></button>`).join('')}</div>
-    <div class="sec"><h2>파일 열기</h2><div class="openbox" id="dz"><p>내 컴퓨터의 문서를 열어 보세요.<br>파일을 이 칸으로 끌어다 놓아도 됩니다. (.docx .pptx .hwpx .xlsx)</p><button id="hopen">${Icons.svg('open')}파일 열기</button></div></div>
+    <div class="sec"><h2>파일 열기</h2><div class="openbox" id="dz"><p>내 컴퓨터의 문서를 열어 보세요.<br>파일을 이 칸으로 끌어다 놓아도 됩니다. (.docx .pptx .hwpx .xlsx .png .jpg .svg .dxf)</p><button id="hopen">${Icons.svg('open')}파일 열기</button></div></div>
     <div class="sec"><h2>최근 문서${rc.length ? '<button class="clear" id="hclr">목록 지우기</button>' : ''}</h2>
     <div class="recent">${rc.length ? rc.map((x, i) => { const [n, , c, ic] = KINDS[x.kind]; return `<button class="rec" data-i="${i}" style="--c:${c}"><div class="ri">${Icons.svg(ic)}</div><div><b>${escH(base(x.file))}</b><small>${escH(x.file)}</small></div><time>${ago(x.t)}</time></button>`; }).join('') : '<div class="empty">아직 연 문서가 없습니다</div>'}</div></div>
   </div>`;
   const h = $('#home');
-  h.querySelectorAll('.card').forEach((b) => { b.onclick = () => NEW[b.dataset.k](); });
+  h.querySelectorAll('.card').forEach((b) => { b.onclick = () => create(b.dataset.k); });
+  api.recoveryList().then((l) => { // 닫기 전에 저장하지 못한 이름 없는 문서
+    if (!l.length || !$('#home')) return;
+    const box = UI.mk('div', { className: 'recov' }, UI.mk('b', { textContent: '자동 저장된 문서가 있습니다' }));
+    for (const x of l) {
+      const n = KINDS[x.kind][0];
+      box.append(UI.mk('button', { textContent: n + ' 복구', onclick: async () => { const r = await api.recoveryOpen(x.kind); if (r && !r.error) { show(r.kind, r.data, null); window.markDirty(); } else msg('복구 실패', 'err'); } }), UI.mk('button', { textContent: '버리기', onclick: () => { api.recoveryDiscard(x.kind); box.remove(); } }));
+    }
+    h.prepend(box);
+  });
   $('#hopen').onclick = () => openFile();
   h.querySelectorAll('.rec').forEach((b) => { b.onclick = () => openFile(rc[b.dataset.i].file); });
   if ($('#hclr')) $('#hclr').onclick = () => { localStorage.removeItem('recent'); home(); };
   const dz = $('#dz');
   dz.addEventListener('dragenter', () => dz.classList.add('drag')); dz.addEventListener('dragleave', () => dz.classList.remove('drag')); dz.addEventListener('drop', () => dz.classList.remove('drag'));
 }
-function title(f) { $('#fname').textContent = f ? base(f) : '(저장 안 됨)'; $('#fname').title = f || ''; document.title = (f ? base(f) + ' - ' : '') + '미니오피스'; }
-const collect = () => (cur.kind === 'doc' || cur.kind === 'hwp' ? Ed.collect() : cur.kind === 'slide' ? Slides.collect() : Sheet.collect());
+function title(f) { $('#fname').textContent = (f ? base(f) : '(저장 안 됨)') + (dirty ? ' ●' : ''); $('#fname').title = f || ''; document.title = (dirty ? '● ' : '') + (f ? base(f) + ' - ' : '') + '미니오피스'; }
+const EDITORS = { doc: Ed, hwp: Ed, slide: Slides, sheet: Sheet, paint: Paint, vector: Vector, cad: Cad };
+const collect = () => EDITORS[cur.kind].collect();
 
+// ---------- 저장 안 된 변경 ----------
+let dirty = false, rev = 0;
+window.markDirty = () => { rev++; if (cur.kind && !dirty) { dirty = true; title(cur.file); } };
+window.__isDirty = () => dirty && !!cur.kind;
+window.__closeFlow = () => proceed(); // 창을 닫을 때 main이 호출. true면 닫는다
+const discardRecovery = () => { if (cur.kind && !cur.file) api.recoveryDiscard(cur.kind); };
+stage.addEventListener('input', () => window.markDirty(), true); // 문서·슬라이드·표 입력
+stage.addEventListener('paste', () => window.markDirty(), true); stage.addEventListener('cut', () => window.markDirty(), true);
+// 저장 안 된 내용이 있으면 저장/저장 안 함/취소를 묻는다. true면 계속 진행.
+async function proceed() {
+  if (!dirty || !cur.kind) return true;
+  const r = await askSave(cur.file ? base(cur.file) : '제목 없음');
+  if (r === 2) return false;
+  if (r === 0 && !(await save(false))) return false;
+  if (r === 1) discardRecovery();
+  return true;
+}
 async function openFile(file) {
   const r = await api.open(file);
   if (!r) return;
-  if (r.error) { if (file) localStorage.setItem('recent', JSON.stringify(recents().filter((x) => x.file !== file))); return msg('열기 실패: ' + r.error); }
-  show(r.kind, r.data, r.file); addRecent(r.file, r.kind); msg('열었습니다');
+  if (r.error) { if (file) localStorage.setItem('recent', JSON.stringify(recents().filter((x) => x.file !== file))); return msg('열기 실패: ' + r.error, 'err'); }
+  if (!(await proceed())) return;
+  show(r.kind, r.data, r.file); addRecent(r.file, r.kind); msg('열었습니다', 'info');
 }
 async function save(saveAs) {
-  if (!cur.kind) return msg('먼저 문서를 만들거나 열어 주세요');
-  const r = await api.save({ kind: cur.kind, file: cur.file, data: collect(), saveAs });
-  if (!r) return;
-  if (r.error) return msg('저장 실패: ' + r.error);
-  cur.file = r.file; addRecent(r.file, cur.kind); title(r.file); msg('저장했습니다: ' + r.file);
+  if (!cur.kind) { msg('먼저 문서를 만들거나 열어 주세요'); return false; }
+  const my = rev, r = await api.save({ kind: cur.kind, file: cur.file, data: collect(), saveAs });
+  if (!r) return false;
+  if (r.error) { msg('저장 실패: ' + r.error, 'err'); return false; }
+  cur.file = r.file; if (my === rev) dirty = false; addRecent(r.file, cur.kind); title(r.file); msg('저장했습니다: ' + r.file, 'ok');
+  return true;
 }
-const NEW = { doc: () => show('doc', ''), slide: () => show('slide', []), hwp: () => show('hwp', []), sheet: () => show('sheet', null) };
-document.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => NEW[b.dataset.new](); });
+// ---------- 10초 자동 저장 ----------
+let saving = false;
+async function autosave() {
+  if (localStorage.getItem('autosave') === '0' || !dirty || !cur.kind || saving) return;
+  const ed = $('#ed'); if (cur.kind === 'sheet' && ed && !ed.hidden) return; // 셀 입력 중에는 건너뛴다
+  const my = rev; saving = true;
+  try {
+    const r = await api.save({ kind: cur.kind, file: cur.file, data: collect(), auto: true }), t = new Date().toLocaleTimeString('ko-KR');
+    if (!r) return;
+    if (r.error) msg('자동 저장 실패: ' + r.error);
+    else if (r.recovery) msg(`자동 저장됨 ${t} (복구용 임시 사본 · 파일로 저장하려면 Ctrl+S)`);
+    else { cur.file = r.file; if (my === rev) { dirty = false; title(cur.file); } msg('자동 저장됨 ' + t); }
+  } finally { saving = false; }
+}
+setInterval(autosave, 10000);
+window.__autosave = autosave;
+const NEW = { doc: () => show('doc', ''), slide: () => show('slide', []), hwp: () => show('hwp', []), sheet: () => show('sheet', null), paint: () => show('paint', null), vector: () => show('vector', ''), cad: () => show('cad', '') };
+const create = async (k) => { if (await proceed()) NEW[k](); };
 $('#open').onclick = () => openFile();
 $('#save').onclick = () => save(false);
 $('#saveas').onclick = () => save(true);
-document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey)) return;
-  const k = e.key.toLowerCase();
-  if (k === 's') { e.preventDefault(); save(e.shiftKey); }
-  else if (k === 'o') { e.preventDefault(); openFile(); }
-  else if (k === 'p' && cur.kind) { e.preventDefault(); window.print(); }
-});
 // 파일 끌어다 놓기
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(api.pathOf(f)); });
 
 // 상단 버튼에 아이콘 넣기
-const TOPI = { '#homebtn': 'home', '[data-new="doc"]': 'appdoc', '[data-new="slide"]': 'appslide', '[data-new="hwp"]': 'apphwp', '[data-new="sheet"]': 'appsheet', '#open': 'open', '#saveas': 'saveas', '#save': 'save' };
+const TOPI = { '#setbtn': 'gear', '#homebtn': 'home', '#newbtn': 'plus', '#open': 'open', '#saveas': 'saveas', '#save': 'save' };
 for (const [sel, ic] of Object.entries(TOPI)) $(sel).insertAdjacentHTML('afterbegin', Icons.svg(ic));
 
-$('#homebtn').onclick = () => { if (!cur.kind || confirm('저장하지 않은 내용은 사라집니다. 홈으로 갈까요?')) home(); };
+const goHome = async () => { if (await proceed()) home(); };
+$('#homebtn').onclick = goHome;
 home();
 api.onOpen((f) => openFile(f)); // 파일 더블클릭 / 다른 창에서 넘어온 파일
 
@@ -305,11 +368,50 @@ function setZoom(z) {
 }
 const stepZoom = (d) => { const c = api.getZoom(); setZoom(d > 0 ? Z.find((v) => v > c + 0.001) || 3 : [...Z].reverse().find((v) => v < c - 0.001) || 0.5); };
 $('#zo').onclick = () => stepZoom(-1); $('#zi').onclick = () => stepZoom(1); $('#zv').onclick = () => setZoom(1);
-document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey)) return;
-  if (e.key === '=' || e.key === '+') { e.preventDefault(); stepZoom(1); }
-  else if (e.key === '-' || e.key === '_') { e.preventDefault(); stepZoom(-1); }
-  else if (e.key === '0') { e.preventDefault(); setZoom(1); }
-});
 document.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(api.getZoom() * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); } }, { passive: false });
 setZoom(+localStorage.getItem('zoom') || 1);
+
+// ---------- 새로 만들기 메뉴 · 설정 · 단축키 ----------
+const menu = UI.mk('div', { id: 'newmenu', hidden: true });
+Object.entries(KINDS).forEach(([k, [n, ext, c, ic]], i) => {
+  const b = UI.mk('button'); b.style.setProperty('--c', c);
+  b.innerHTML = `<span class="mi">${Icons.svg(ic)}</span><span>${n}</span><small>${ext}</small>`;
+  b.onclick = () => { menu.hidden = true; create(k); };
+  menu.append(b);
+});
+document.body.append(menu);
+$('#newbtn').onclick = (e) => { e.stopPropagation(); const r = $('#newbtn').getBoundingClientRect(); menu.style.left = r.left + 'px'; menu.style.top = r.bottom + 6 + 'px'; menu.hidden = !menu.hidden; };
+document.addEventListener('mousedown', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target.closest('#newbtn') === null) menu.hidden = true; });
+
+function openSettings() {
+  const on = localStorage.getItem('autosave') !== '0';
+  const chk = UI.mk('input', { type: 'checkbox', checked: on, onchange: () => localStorage.setItem('autosave', chk.checked ? '1' : '0') });
+  Keys.openSettings(UI.mk('label', { className: 'kauto' }, chk, '10초마다 자동 저장 (열어 둔 파일에는 바로 저장하고, 이름 없는 문서는 복구용 사본을 둡니다)'));
+}
+$('#setbtn').onclick = openSettings;
+
+Keys.setKindFn(() => cur.kind);
+{
+  const K = Keys.define, F = '파일 · 화면', E = '편집', field = (e) => e && /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
+  K('save', '저장', F, 'Ctrl+S', () => { save(false); });
+  K('saveAs', '다른 이름으로 저장', F, 'Ctrl+Shift+S', () => { save(true); });
+  K('open', '파일 열기', F, 'Ctrl+O', () => { openFile(); });
+  K('home', '홈 화면', F, 'Ctrl+Shift+H', goHome);
+  K('settings', '설정 열기', F, 'Ctrl+,', openSettings);
+  K('print', '인쇄', F, 'Ctrl+P', () => { if (!cur.kind) return false; window.print(); });
+  Object.entries(KINDS).forEach(([k, [n]], i) => K('new.' + k, '새로 만들기: ' + n, F, 'Ctrl+Alt+' + (i + 1), () => create(k)));
+  K('zoomIn', '화면 확대', F, ['Ctrl+=', 'Ctrl+Shift+='], () => stepZoom(1));
+  K('zoomOut', '화면 축소', F, 'Ctrl+-', () => stepZoom(-1));
+  K('zoomReset', '화면 100%', F, 'Ctrl+0', () => setZoom(1));
+  const hist = (d) => (e) => { if (!cur.kind || field(e)) return false; const ed = EDITORS[cur.kind]; (d < 0 ? ed.undo : ed.redo)(); };
+  K('undo', '되돌리기 (전으로)', E, 'Ctrl+Z', hist(-1));
+  K('redo', '다시 실행 (앞으로)', E, ['Ctrl+Y', 'Ctrl+Shift+Z'], hist(1));
+  const D = ['doc'], X = (c) => () => Ed.exec(c);
+  const G = '문서 서식';
+  K('bold', '굵게', G, 'Ctrl+B', X('bold'), D); K('italic', '기울임', G, 'Ctrl+I', X('italic'), D); K('underline', '밑줄', G, 'Ctrl+U', X('underline'), D); K('strike', '취소선', G, 'Ctrl+Shift+X', X('strikeThrough'), D);
+  K('alignL', '왼쪽 맞춤', G, 'Ctrl+L', X('justifyLeft'), D); K('alignC', '가운데 맞춤', G, 'Ctrl+E', X('justifyCenter'), D); K('alignR', '오른쪽 맞춤', G, 'Ctrl+R', X('justifyRight'), D); K('alignJ', '양쪽 맞춤', G, 'Ctrl+J', X('justifyFull'), D);
+  K('ul', '글머리 기호 목록', G, 'Ctrl+Shift+8', X('insertUnorderedList'), D); K('ol', '번호 목록', G, 'Ctrl+Shift+7', X('insertOrderedList'), D);
+  const SL = ['slide'];
+  K('present', '발표 시작', '프레젠테이션', 'F5', () => Slides.present(), SL); K('slideAdd', '새 슬라이드', '프레젠테이션', 'Ctrl+M', () => Slides.add(), SL); K('slideDup', '슬라이드 복제', '프레젠테이션', 'Ctrl+D', () => Slides.dup(), SL);
+}
+window.__keys = Keys;

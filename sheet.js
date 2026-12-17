@@ -123,7 +123,7 @@ const Sheet = (() => {
   const raw = (r, c) => (S.rows[r] || [])[c] ?? '';
   const setRaw = (r, c, v) => { const row = (S.rows[r] ||= []); while (row.length < c) row.push(''); row[c] = v; };
   const used = () => { let R = 0, C = 0; S.rows.forEach((row, r) => row.forEach((v, c) => { if (v !== '' && v != null) { R = Math.max(R, r + 1); C = Math.max(C, c + 1); } })); return { R, C }; };
-  const snap = () => { undo.push(JSON.stringify({ rows: S.rows, st: S.st, cw: S.cw })); if (undo.length > 60) undo.shift(); redo = []; };
+  const snap = () => { window.markDirty && window.markDirty(); undo.push(JSON.stringify({ rows: S.rows, st: S.st, cw: S.cw })); if (undo.length > 60) undo.shift(); redo = []; };
   const restoreSnap = (j) => { Object.assign(S, JSON.parse(j)); build(); };
   const sel = () => ({ r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) });
   const cells = (fn) => { const b = sel(); for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) fn(r, c); };
@@ -270,8 +270,8 @@ const Sheet = (() => {
     build();
   }
   const S_undo = () => { undo.pop(); };
-  const doUndo = () => { if (!undo.length) return; redo.push(JSON.stringify({ rows: S.rows, st: S.st, cw: S.cw })); restoreSnap(undo.pop()); };
-  const doRedo = () => { if (!redo.length) return; undo.push(JSON.stringify({ rows: S.rows, st: S.st, cw: S.cw })); restoreSnap(redo.pop()); };
+  const doUndo = () => { if (!undo.length) return; window.markDirty && window.markDirty(); redo.push(JSON.stringify({ rows: S.rows, st: S.st, cw: S.cw })); restoreSnap(undo.pop()); };
+  const doRedo = () => { if (!redo.length) return; window.markDirty && window.markDirty(); undo.push(JSON.stringify({ rows: S.rows, st: S.st, cw: S.cw })); restoreSnap(redo.pop()); };
 
   // ---------- 그리기 ----------
   function draw(data, stage, tools) {
@@ -371,5 +371,5 @@ const Sheet = (() => {
       return { name: sh.name, rows: rows.map((r) => { let n = r.length; while (n && r[n - 1] === '') n--; return r.slice(0, n); }), st: sh.st, cw: sh.cw };
     }) };
   }
-  return { draw, collect, evaluate };
+  return { draw, collect, evaluate, undo: () => doUndo(), redo: () => doRedo() };
 })();

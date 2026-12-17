@@ -1,0 +1,12 @@
+; 설치·제거 마법사 문구 (한국어). 그림은 build/*.bmp (mkinstaller.js로 생성)
+!macro customHeader
+  !define MUI_WELCOMEPAGE_TITLE "미니오피스에 오신 것을 환영합니다"
+  !define MUI_WELCOMEPAGE_TEXT "문서, 슬라이드, 한글, 표 계산, 이미지, 벡터, 도면을$\r$\n한 곳에서 열고 편집할 수 있는 프로그램입니다.$\r$\n$\r$\n설치하는 데 1분이 걸리지 않습니다.$\r$\n[다음]을 눌러 시작하세요."
+  !define MUI_FINISHPAGE_TITLE "설치가 끝났습니다"
+  !define MUI_FINISHPAGE_TEXT "미니오피스를 사용할 준비가 됐습니다.$\r$\n새 버전이 나오면 자동으로 내려받아 알려 드립니다."
+  !define MUI_UNCONFIRMPAGE_TEXT_TOP "미니오피스를 이 컴퓨터에서 제거합니다. 내 문서 파일은 지워지지 않습니다."
+  BrandingText " "
+!macroend
+!macro customWelcomePage
+  !insertmacro MUI_PAGE_WELCOME
+!macroend

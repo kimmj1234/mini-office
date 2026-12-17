@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage, Menu } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -15,17 +15,38 @@ ipcMain.handle('open', async (e, file) => {
   } catch (err) { return { error: String(err.message || err) }; }
 });
 
-ipcMain.handle('save', async (e, { kind, file, data, saveAs }) => {
+// ---- 저장: 직접 저장 / 자동 저장(auto) / 이름 없는 문서의 복구용 사본 ----
+const userDir = (n) => path.join(app.getPath('userData'), n);
+const recoveryFile = (kind) => path.join(userDir('recovery'), `untitled-${kind}.${FILTERS[kind][0].extensions[0]}`);
+const backedUp = new Set(); // 자동 저장이 처음 덮어쓰는 원본은 한 번만 따로 보관한다
+async function bytes(kind, data, file) {
+  if (kind !== 'paint') return toBuffer(kind, data);
+  const png = nativeImage.createFromDataURL(data);
+  return /\.jpe?g$/i.test(file) ? png.toJPEG(92) : png.toPNG();
+}
+ipcMain.handle('save', async (e, { kind, file, data, saveAs, auto }) => {
   try {
+    if (auto && !file) { const f = recoveryFile(kind); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, await bytes(kind, data, f)); return { recovery: true }; }
     if (!file || saveAs) {
       const r = await dialog.showSaveDialog({ filters: FILTERS[kind], defaultPath: file });
       if (r.canceled) return null;
       file = r.filePath;
     }
-    fs.writeFileSync(file, await toBuffer(kind, data));
+    if (kind === 'paint' && !/\.(png|jpe?g)$/i.test(file)) file = file.replace(/\.[^.\\/]*$/, '') + '.png'; // gif/webp/bmp는 png로 저장
+    if (auto && fs.existsSync(file) && !backedUp.has(file)) {
+      const d = userDir('backups'); fs.mkdirSync(d, { recursive: true });
+      fs.copyFileSync(file, path.join(d, `${Date.now()}-${path.basename(file)}`)); backedUp.add(file);
+      fs.readdirSync(d).sort().slice(0, -30).forEach((x) => fs.rmSync(path.join(d, x), { force: true })); // 최근 30개만
+    }
+    fs.writeFileSync(file, await bytes(kind, data, file));
+    if (!auto) fs.rmSync(recoveryFile(kind), { force: true });
     return { file };
   } catch (err) { return { error: String(err.message || err) }; }
 });
+ipcMain.handle('ask', async (e, { message, detail }) => process.env.OFFICE_ASK ? +process.env.OFFICE_ASK : (await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), { type: 'warning', buttons: ['저장', '저장 안 함', '취소'], defaultId: 0, cancelId: 2, noLink: true, message, detail })).response);
+ipcMain.handle('recovery:list', () => Object.keys(FILTERS).filter((k) => fs.existsSync(recoveryFile(k))).map((k) => ({ kind: k, t: fs.statSync(recoveryFile(k)).mtimeMs })));
+ipcMain.handle('recovery:open', async (e, k) => { try { const r = await readFile(recoveryFile(k)); return { kind: r.kind, data: r.data }; } catch (err) { return { error: String(err.message || err) }; } });
+ipcMain.handle('recovery:discard', (e, k) => { if (FILTERS[k]) fs.rmSync(recoveryFile(k), { force: true }); });
 
 // 링크는 http(s)/mailto 만 기본 브라우저로 연다
 ipcMain.handle('external', (e, u) => { if (/^(https?:|mailto:)/i.test(String(u))) return shell.openExternal(String(u)); });
@@ -72,6 +93,16 @@ function setupUpdate() {
 app.whenReady().then(() => {
   win = new BrowserWindow({ width: 1200, height: 800, minWidth: 900, minHeight: 600, title: '미니오피스', backgroundColor: '#eceff5', webPreferences: { preload: path.join(__dirname, 'preload.js') } });
   win.setMenuBarVisibility(false);
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null); // 기본 메뉴의 확대·새로고침 단축키가 앱 단축키와 겹치지 않게
+  // 저장 안 한 내용이 있으면 닫기 전에 묻는다
+  let closing = !!process.env.OFFICE_SHOT;
+  win.on('close', async (e) => {
+    if (closing) return;
+    e.preventDefault();
+    // 저장 확인창은 앱 안 화면에서 띄운다(renderer의 __closeFlow). 취소하면 false
+    const ok = await win.webContents.executeJavaScript('window.__closeFlow()').catch(() => true);
+    if (ok) { closing = true; win.close(); }
+  });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('file:')) e.preventDefault(); });
   setupUpdate();

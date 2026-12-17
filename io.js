@@ -7,8 +7,12 @@ const FILTERS = {
   slide: [{ name: '프레젠테이션', extensions: ['pptx'] }],
   hwp: [{ name: '한글 문서(hwpx)', extensions: ['hwpx'] }],
   sheet: [{ name: '통합 문서', extensions: ['xlsx'] }],
+  paint: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg'] }],
+  vector: [{ name: 'SVG 벡터 그래픽', extensions: ['svg'] }],
+  cad: [{ name: 'DXF 도면', extensions: ['dxf'] }],
 };
-const KIND = { docx: 'doc', pptx: 'slide', hwpx: 'hwp', xlsx: 'sheet' };
+const KIND = { docx: 'doc', pptx: 'slide', hwpx: 'hwp', xlsx: 'sheet', png: 'paint', jpg: 'paint', jpeg: 'paint', gif: 'paint', webp: 'paint', bmp: 'paint', svg: 'vector', dxf: 'cad' };
+const IMG = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
 const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const texts = (xml, re) => [...xml.matchAll(re)].map((m) => unesc(m[1])).join('');
@@ -20,7 +24,9 @@ const hex = (argb) => (argb && argb.length >= 6 ? argb.slice(-6).toUpperCase() :
 async function readFile(file) {
   const ext = path.extname(file).slice(1).toLowerCase();
   const kind = KIND[ext];
-  if (!kind) throw new Error(`지원하지 않는 형식입니다(.${ext}). 열 수 있는 형식: .docx .pptx .hwpx .xlsx — 옛 형식(.doc .ppt .hwp .xls)은 원래 프로그램에서 새 형식으로 저장한 뒤 열어 주세요.`);
+  if (!kind) throw new Error(`지원하지 않는 형식입니다(.${ext}). 열 수 있는 형식: .docx .pptx .hwpx .xlsx .png .jpg .svg .dxf — 옛 형식(.doc .ppt .hwp .xls)은 원래 프로그램에서 새 형식으로 저장한 뒤 열어 주세요.`);
+  if (kind === 'paint') return { kind, file, data: `data:${IMG[ext]};base64,` + fs.readFileSync(file).toString('base64') };
+  if (kind === 'vector' || kind === 'cad') return { kind, file, data: fs.readFileSync(file, 'utf8') };
   const buf = fs.readFileSync(file);
   if (kind === 'doc') return { kind, file, data: await readDocx(buf) };
   if (kind === 'sheet') return { kind, file, data: await readSheets(buf) };
@@ -202,6 +208,7 @@ async function toBuffer(kind, data) {
   if (kind === 'doc') return docBuffer(data);
   if (kind === 'slide') return slideBuffer(data);
   if (kind === 'hwp') return hwpxBuffer(data);
+  if (kind === 'vector' || kind === 'cad') return Buffer.from(String(data), 'utf8');
   return sheetBuffer(data);
 }
 

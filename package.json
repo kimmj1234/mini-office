@@ -1,12 +1,12 @@
 {
   "name": "mini-office",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "문서·슬라이드·한글·표 편집기",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node test.js",
-    "dist": "electron-builder --win nsis zip --x64",
+    "dist": "electron-builder --win nsis zip --x64 -c.win.signAndEditExecutable=false",
     "release": "npm version patch && git push --follow-tags"
   },
   "keywords": [],
@@ -68,24 +68,40 @@
       "renderer.js",
       "icons.js",
       "docxhtml.js",
-      "fonts/**"
+      "fonts/**",
+      "keys.js",
+      "paint.js",
+      "vector.js",
+      "cad.js"
     ],
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "win": {
-      "signAndEditExecutable": false,
-      "artifactName": "MiniOffice-${version}-win-x64.${ext}"
+      "artifactName": "MiniOffice-${version}-win-x64.${ext}",
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "language": "1042"
+      "language": "1042",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "include": "build/installer.nsh",
+      "shortcutName": "미니오피스"
     },
     "fileAssociations": [
       {
         "ext": "docx",
-        "name": "Word 문서",
+        "name": "문서",
         "role": "Editor"
       },
       {
@@ -101,6 +117,11 @@
       {
         "ext": "xlsx",
         "name": "통합 문서",
+        "role": "Editor"
+      },
+      {
+        "ext": "dxf",
+        "name": "도면(DXF)",
         "role": "Editor"
       }
     ],
