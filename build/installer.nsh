@@ -18,3 +18,24 @@
   Pop $0
   Sleep 1500
 !macroend
+
+; 이전 버전(제거 프로그램이 깨진 1.0.0 포함)을 설치 전에 직접 지운다. 제거 프로그램을 실행하지 않으므로 "무결성 검사 실패"가 나도 설치된다.
+; 지우는 것: 프로그램 폴더, 등록 정보, 바로가기. 남기는 것: 내 문서 파일, AppData의 설정·최근 문서·자동 저장 사본.
+!macro minioldClean ROOT
+  ReadRegStr $0 ${ROOT} "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} $0 != ""
+  ${AndIf} ${FileExists} "$0\${APP_EXECUTABLE_FILENAME}"
+    RMDir /r "$0"
+  ${EndIf}
+  DeleteRegKey ${ROOT} "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey ${ROOT} "${INSTALL_REGISTRY_KEY}"
+!macroend
+!macro customInit
+  nsExec::Exec 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+  Pop $0
+  Sleep 1000
+  !insertmacro minioldClean HKCU
+  !insertmacro minioldClean HKLM
+  Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+!macroend
