@@ -35,12 +35,43 @@ async function readFile(file) {
   const zip = await JSZip.loadAsync(buf);
   const names = Object.keys(zip.files);
   if (kind === 'slide') return { kind, file, data: await readSlides(zip, names) };
-  const paras = [];
+  return { kind, file, data: await readHwpx(zip, names) };
+}
+
+// hwpx: 문단은 글자 문자열, 그림은 {img, w, h}(px). 표 안의 문단도 순서대로 한 줄씩 읽는다
+async function readHwpx(zip, names) {
+  const hpf = zip.file('Contents/content.hpf') ? await zip.file('Contents/content.hpf').async('string') : '', href = {}, media = {};
+  for (const m of hpf.matchAll(/<opf:item\b[^>]*>/g)) { const id = (m[0].match(/\bid="([^"]*)"/) || [])[1], h = (m[0].match(/\bhref="([^"]*)"/) || [])[1]; if (id && h) href[id] = h; }
+  const img = async (id) => {
+    if (!(id in media)) {
+      const f = (href[id] && zip.file(partPath('', href[id]))) || zip.file(names.find((n) => n.toLowerCase().startsWith('bindata/' + id.toLowerCase() + '.')) || '#');
+      const mime = f && MIME[path.extname(f.name).slice(1).toLowerCase()];
+      media[id] = mime ? `data:${mime};base64,` + (await f.async('base64')) : null;
+    }
+    return media[id];
+  };
+  const out = [], TOK = /<hp:p[ >]|<\/hp:p>|<hp:t(?:\s[^>]*)?>([\s\S]*?)<\/hp:t>|<hp:pic\b[\s\S]*?<\/hp:pic>/g;
   for (const n of names.filter((n) => /^Contents\/section\d+\.xml$/.test(n)).sort(bySeq)) {
     const xml = await zip.file(n).async('string');
-    for (const m of xml.matchAll(/<hp:p[ >][\s\S]*?<\/hp:p>/g)) paras.push(texts(m[0], /<hp:t>([\s\S]*?)<\/hp:t>/g));
+    let open = false, had = false, text = '';
+    for (const m of xml.matchAll(TOK)) {
+      const t = m[0];
+      if (t.startsWith('<hp:p ') || t === '<hp:p>') { if (open && text !== '') { out.push(text); had = true; } open = true; had = false; text = ''; }
+      else if (t === '</hp:p>') { if (text !== '' || !had) out.push(text); open = false; had = false; text = ''; }
+      else if (t.startsWith('<hp:pic')) {
+        const id = (t.match(/binaryItemIDRef="([^"]+)"/) || [])[1], src = id && (await img(id));
+        if (text !== '') { out.push(text); text = ''; }
+        if (src) {
+          const sz = t.match(/<hp:curSz width="(\d+)" height="(\d+)"/) || t.match(/<hp:sz width="(\d+)"[^>]*height="(\d+)"/) || t.match(/<hp:orgSz width="(\d+)" height="(\d+)"/);
+          let w = sz ? Math.round(+sz[1] / 75) : 0, h = sz ? Math.round(+sz[2] / 75) : 0; // 1/7200인치 → px
+          if (w > 600) { h = Math.round((h * 600) / w); w = 600; }
+          out.push({ img: src, w: w || 200, h: h || 150 }); had = true;
+        }
+      } else text += unesc((m[1] || '').replace(/<[^>]+>/g, ''));
+    }
+    if (open && text !== '') out.push(text);
   }
-  return { kind, file, data: paras };
+  return out;
 }
 
 // docx: 서식 보존 변환용 원본(raw)과, 실패 시 대신 쓸 mammoth 변환 결과(html)를 함께 돌려준다
@@ -118,15 +149,25 @@ async function readSheets(buf) {
   return { sheets: sheets.length ? sheets : [{ name: 'Sheet1', rows: [], st: {}, cw: {} }] };
 }
 
-async function hwpxBuffer(paras) {
+async function hwpxBuffer(items) {
+  const imgs = []; // BinData에 넣을 그림
   const NS = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"';
   const zip = new JSZip();
   zip.file('mimetype', 'application/hwp+zip', { compression: 'STORE' });
   zip.file('version.xml', '<?xml version="1.0" encoding="UTF-8"?><hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="0" micro="5" buildNumber="0" os="1" xmlVersion="1.2" application="MiniOffice" appVersion="1.0"/>');
   zip.file('META-INF/container.xml', '<?xml version="1.0" encoding="UTF-8"?><ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/></ocf:rootfiles></ocf:container>');
-  zip.file('Contents/content.hpf', `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="" unique-identifier="" id=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/><opf:itemref idref="section0" linear="yes"/></opf:spine></opf:package>`);
+  const body = items.map((it, i) => {
+    if (typeof it === 'string') return `<hp:p id="${i}" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>${esc(it)}</hp:t></hp:run></hp:p>`;
+    const g = /^data:image\/(png|jpeg|gif|bmp|webp);base64,(.+)$/.exec(it.img || '');
+    if (!g) return '';
+    const n = imgs.length + 1, ext = g[1] === 'jpeg' ? 'jpg' : g[1], W = Math.round((it.w || 200) * 75), H = Math.round((it.h || 150) * 75), id = `image${n}`;
+    imgs.push({ id, ext, mime: g[1] === 'jpeg' ? 'image/jpeg' : 'image/' + g[1], b64: g[2] });
+    const m = (k) => `<hc:${k} e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>`;
+    return `<hp:p id="${i}" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:pic id="${1000 + n}" zOrder="${n}" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${2000 + n}" reverse="0"><hp:offset x="0" y="0"/><hp:orgSz width="${W}" height="${H}"/><hp:curSz width="${W}" height="${H}"/><hp:flip horizontal="0" vertical="0"/><hp:rotationInfo angle="0" centerX="${W >> 1}" centerY="${H >> 1}" rotateimage="1"/><hp:renderingInfo>${m('transMatrix')}${m('scaMatrix')}${m('rotMatrix')}</hp:renderingInfo><hc:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${W}" y="0"/><hc:pt2 x="${W}" y="${H}"/><hc:pt3 x="0" y="${H}"/></hc:imgRect><hc:imgClip left="0" right="${W}" top="0" bottom="${H}"/><hp:inMargin left="0" right="0" top="0" bottom="0"/><hc:imgDim dimwidth="${W}" dimheight="${H}"/><hc:img binaryItemIDRef="${id}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:effects/><hp:sz width="${W}" widthRelTo="ABSOLUTE" height="${H}" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic></hp:run></hp:p>`;
+  }).join('');
+  for (const im of imgs) zip.file(`BinData/${im.id}.${im.ext}`, im.b64, { base64: true });
+  zip.file('Contents/content.hpf', `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="" unique-identifier="" id=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>${imgs.map((im) => `<opf:item id="${im.id}" href="BinData/${im.id}.${im.ext}" media-type="${im.mime}" isEmbeded="1"/>`).join('')}</opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/><opf:itemref idref="section0" linear="yes"/></opf:spine></opf:package>`);
   zip.file('Contents/header.xml', `<?xml version="1.0" encoding="UTF-8"?><hh:head ${NS} version="1.2" secCnt="1"><hh:refList/></hh:head>`);
-  const body = paras.map((t, i) => `<hp:p id="${i}" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>${esc(t)}</hp:t></hp:run></hp:p>`).join('');
   zip.file('Contents/section0.xml', `<?xml version="1.0" encoding="UTF-8"?><hs:sec ${NS}>${body}</hs:sec>`);
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

@@ -39,7 +39,11 @@ const cases = {
     for (const [k, v] of Object.entries({ x: 0.1, y: 0.25, w: 0.3, h: 0.4 })) assert.ok(Math.abs(g[k] - v) < 0.002, '그림 위치·크기 보존 ' + k + '=' + g[k]);
     assert.deepStrictEqual(r.data[1].body, ['내용 & <특수문자>']);
   }],
-  'sample.hwpx': ['hwp', ['한글 문서 제목', '두 번째 문단입니다. & < > 포함', ''], (r) => assert.deepStrictEqual(r.data.slice(0, 2), ['한글 문서 제목', '두 번째 문단입니다. & < > 포함'])],
+  'sample.hwpx': ['hwp', ['한글 문서 제목', '두 번째 문단입니다. & < > 포함', { img: PNG, w: 80, h: 60 }, '그림 뒤 글', ''], (r) => {
+    assert.deepStrictEqual(r.data.slice(0, 2), ['한글 문서 제목', '두 번째 문단입니다. & < > 포함']);
+    assert.ok(r.data[2] && r.data[2].img.startsWith('data:image/png;base64,') && Math.abs(r.data[2].w - 80) <= 1 && Math.abs(r.data[2].h - 60) <= 1, 'hwpx 그림 읽기');
+    assert.strictEqual(r.data[3], '그림 뒤 글');
+  }],
   'sample.xlsx': ['sheet', { sheets: [
     { name: '점수', vals: { '3,1': 175 }, rows: [['이름', '점수'], ['철수', '90'], ['영희', '85'], ['합계', '=SUM(B2:B3)']], st: { '0,0': { b: 1, f: 'FFFF00' }, '0,1': { b: 1, c: 'C00000', a: 'center' }, '3,1': { nf: '#,##0' } }, cw: { 0: 140 } },
     { name: '둘째', rows: [['x']], st: {}, cw: {} },

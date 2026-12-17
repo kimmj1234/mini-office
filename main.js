@@ -20,7 +20,7 @@ const userDir = (n) => path.join(app.getPath('userData'), n);
 const recoveryFile = (kind) => path.join(userDir('recovery'), `untitled-${kind}.${FILTERS[kind][0].extensions[0]}`);
 const backedUp = new Set(); // 자동 저장이 처음 덮어쓰는 원본은 한 번만 따로 보관한다
 async function bytes(kind, data, file) {
-  if (kind === 'hwp' && /\.docx$/i.test(file)) return toBuffer('doc', data.map((t) => ({ t: 'p', runs: [{ t }] }))); // 한글 문서를 Word 형식으로
+  if (kind === 'hwp' && /\.docx$/i.test(file)) return toBuffer('doc', data.map((t) => ({ t: 'p', runs: [typeof t === 'string' ? { t } : { img: t.img, w: t.w, h: t.h }] }))); // 한글 문서를 Word 형식으로
   if (kind !== 'paint') return toBuffer(kind, data);
   const png = nativeImage.createFromDataURL(data);
   return /\.jpe?g$/i.test(file) ? png.toJPEG(92) : png.toPNG();
@@ -29,9 +29,16 @@ ipcMain.handle('save', async (e, { kind, file, data, saveAs, auto }) => {
   try {
     if (auto && !file) { const f = recoveryFile(kind); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, await bytes(kind, data, f)); return { recovery: true }; }
     if (!file || saveAs) {
-      const r = await dialog.showSaveDialog({ filters: FILTERS[kind], defaultPath: file });
-      if (r.canceled) return null;
-      file = r.filePath;
+      const names = { doc: '문서', slide: '프레젠테이션', hwp: '한글 문서', sheet: '통합 문서', paint: '이미지', vector: '벡터 그래픽', cad: '도면' };
+      if (process.env.OFFICE_SAVEDIR) file = path.join(process.env.OFFICE_SAVEDIR, 'saved.' + FILTERS[kind][0].extensions[0]); // 자동 시험용(대화상자 없이)
+      else {
+        const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), { filters: FILTERS[kind], defaultPath: file || `${names[kind]}.${FILTERS[kind][0].extensions[0]}` });
+        if (r.canceled) return null;
+        file = r.filePath;
+      }
+      // 확장자 없이 이름만 적었거나 엉뚱한 확장자면 첫 번째 형식의 확장자를 붙인다(안 그러면 파일이 열리지 않는다)
+      const okExt = FILTERS[kind].flatMap((f) => f.extensions), ext = path.extname(file).slice(1).toLowerCase();
+      if (!okExt.includes(ext)) file += '.' + okExt[0];
     }
     if (kind === 'paint' && !/\.(png|jpe?g)$/i.test(file)) file = file.replace(/\.[^.\\/]*$/, '') + '.png'; // gif/webp/bmp는 png로 저장
     if (auto && fs.existsSync(file) && !backedUp.has(file)) {

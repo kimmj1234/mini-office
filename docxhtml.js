@@ -74,15 +74,20 @@ const DocxHtml = (() => {
       if (!src) return '';
       return `<img src="${esc(src)}"${w > 0 && w < 5000 && h > 0 ? ` width="${w}" height="${h}"` : ''}>`;
     }
+    // 문단 안: 글 덩어리(r)와 링크, 그리고 변경 추적(ins)·콘텐츠 컨트롤(sdt)·스마트 태그 같은 감싸는 요소 안의 글/그림까지
+    const WRAP = ['ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple', 'customXml', 'moveTo', 'bdo', 'dir'];
     function inlineHTML(p) {
       let out = '';
-      for (const c of p.children) {
-        if (c.localName === 'r') out += runHTML(c);
-        else if (c.localName === 'hyperlink') {
-          const rel = raw.rels[c.getAttribute('r:id')], inner = [...c.children].filter((x) => x.localName === 'r').map(runHTML).join('');
-          out += rel && /^(https?:|mailto:)/i.test(rel) ? `<a href="${esc(rel)}">${inner}</a>` : inner;
+      const walk = (n) => {
+        for (const c of n.children) {
+          if (c.localName === 'r') out += runHTML(c);
+          else if (c.localName === 'hyperlink') {
+            const rel = raw.rels[c.getAttribute('r:id')], inner = [...c.children].filter((x) => x.localName === 'r').map(runHTML).join('') + [...c.children].filter((x) => WRAP.includes(x.localName)).map((x) => inlineHTML(x)).join('');
+            out += rel && /^(https?:|mailto:)/i.test(rel) ? `<a href="${esc(rel)}">${inner}</a>` : inner;
+          } else if (WRAP.includes(c.localName)) walk(c);
         }
-      }
+      };
+      walk(p);
       return out;
     }
     function paraProps(p) {
@@ -105,7 +110,9 @@ const DocxHtml = (() => {
     function blocks(container) {
       let out = '', stack = [];
       const closeTo = (n) => { while (stack.length > n) out += `</li></${stack.pop()}>`; };
-      for (const n of container.children) {
+      // 블록 단계의 감싸는 요소(콘텐츠 컨트롤 sdt, 변경 추적 ins)는 펼쳐서 안의 문단·표를 읽는다
+      const flat = (c) => [...c.children].flatMap((x) => (['sdt', 'sdtContent', 'ins', 'customXml', 'smartTag'].includes(x.localName) ? flat(x) : [x]));
+      for (const n of flat(container)) {
         if (n.localName === 'p') {
           const { tag, css, num } = paraProps(n), inner = inlineHTML(n) || '<br>';
           if (num) {

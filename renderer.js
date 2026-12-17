@@ -163,7 +163,7 @@ const Ed = (() => {
         url, I('link', () => { const u = /^(https?:|mailto:)/i.test(url.value.trim()) ? url.value.trim() : 'https://' + url.value.trim(); if (url.value.trim()) ex('createLink', u); }, '링크 걸기'), I('unlink', () => ex('unlink'), '링크 해제'),
       );
     } else {
-      r1.append(I('undo', () => ex('undo'), '실행 취소 (Ctrl+Z)'), I('redo', () => ex('redo'), '다시 실행 (Ctrl+Y)'), UI.sep(), UI.mk('span', { className: 'hint', textContent: '한글 문서(hwpx)는 글자만 저장됩니다' }), UI.sep());
+      r1.append(I('undo', () => ex('undo'), '실행 취소 (Ctrl+Z)'), I('redo', () => ex('redo'), '다시 실행 (Ctrl+Y)'), UI.sep(), I('image', () => UI.pickImage((d, err) => (err ? msg(err) : ex('insertImage', d))), '그림 넣기', '그림'), UI.mk('span', { className: 'hint', textContent: '글자와 그림만 저장됩니다(서식·표는 글자로 저장)' }), UI.sep());
     }
     // 공통: 찾기/바꾸기, 확대, 인쇄, PDF
     const f = UI.text('찾을 내용'), rp = UI.text('바꿀 내용');
@@ -176,7 +176,7 @@ const Ed = (() => {
     tools_.append(r1, ...(k === 'doc' ? [r2, r3] : []));
 
     page = UI.mk('div', { className: 'page ' + k, id: 'page', contentEditable: 'true', spellcheck: false });
-    page.innerHTML = k === 'doc' ? data || '<p><br></p>' : (data.length ? data : ['']).map((t) => `<div>${escH(t) || '<br>'}</div>`).join('');
+    page.innerHTML = k === 'doc' ? data || '<p><br></p>' : (data.length ? data : ['']).map((t) => (typeof t === 'string' ? `<div>${escH(t) || '<br>'}</div>` : `<div><img src="${escH(t.img).replace(/"/g, '&quot;')}" width="${t.w}" height="${t.h}"></div>`)).join('');
     page.addEventListener('input', count);
     page.addEventListener('click', (e) => { if (e.target.tagName === 'IMG') pickImg(e.target); else clearImg(); });
     page.addEventListener('input', clearImg); stage_.addEventListener('scroll', placeImg); addEventListener('resize', placeImg);
@@ -268,7 +268,14 @@ const Ed = (() => {
     }
   }
   const collectDoc = () => { const b = blocksOf(page); return b.length ? b : [{ t: 'p', runs: [{ t: '' }] }]; };
-  const collectText = () => [...page.childNodes].map((n) => (n.nodeType === 3 ? n.nodeValue : (n.innerText ?? n.textContent).replace(/\n$/, '')));
+  // 한글 문서: 문단은 글자, 그림은 {img,w,h}
+  const imgItem = (im) => { let w = im.width || im.naturalWidth || 200, h = im.height || im.naturalHeight || 150; if (w > 600) { h = Math.round((h * 600) / w); w = 600; } return { img: asPng(im), w, h }; };
+  const collectText = () => [...page.childNodes].flatMap((n) => {
+    if (n.nodeType === 3) return [n.nodeValue];
+    if (n.tagName === 'IMG') return [imgItem(n)];
+    const ims = [...n.querySelectorAll('img')], text = (n.innerText ?? n.textContent).replace(/\n$/, '');
+    return ims.length ? [...(text.trim() ? [text] : []), ...ims.map(imgItem)] : [text];
+  });
   return { draw, collect: () => (kind === 'doc' ? collectDoc() : collectText()), count, exec: ex, undo: () => ex('undo'), redo: () => ex('redo') };
 })();
 
