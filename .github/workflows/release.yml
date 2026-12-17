@@ -16,6 +16,9 @@ jobs:
       - run: npm ci
       - run: node test.js
       - run: node mkfonts.js
-      - run: npx electron-builder --win nsis --x64 --publish always
+      - run: npx electron-builder --win nsis --x64 --publish never
+      # electron-builder 자체 업로드는 파일을 병렬로 올리다 릴리스를 둘로 쪼갤 수 있어, 한 번에 올린다
+      - run: gh release create ${{ github.ref_name }} dist/*.exe dist/*.blockmap dist/latest.yml --title "${{ github.ref_name }}" --generate-notes
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
