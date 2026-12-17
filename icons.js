@@ -47,6 +47,7 @@ const Icons = (() => {
     sum: P('M18 5H6l6.5 7L6 19h12'),
     sheetadd: P('M4 5h16v14H4z|M12 9v6|M9 12h6'),
     sheetdel: P('M4 5h16v14H4z|M9 12h6'),
+    home: P('M4 11l8-7 8 7|M6 10v10h12V10|M10 20v-6h4v6'),
     open: P('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'),
     save: P('M5 4h11l3 3v13H5z|M8 4v5h7V4|M8 20v-6h8v6'),
     saveas: P('M5 4h11l3 3v6|M5 4v16h7|M8 4v5h7V4|M16 16v5|M13.5 18.5h5'),

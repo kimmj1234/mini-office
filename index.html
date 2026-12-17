@@ -15,6 +15,7 @@
     --shadow-l: 0 18px 44px rgba(24,32,60,.16), 0 2px 6px rgba(24,32,60,.08);
     --font: "Pretendard Variable", Pretendard, "Segoe UI Variable Text", "Segoe UI", "Apple SD Gothic Neo", "맑은 고딕", "Malgun Gothic", system-ui, sans-serif;
   }
+  body[data-app="home"]  { --accent: #5b6cff; --accent2: #8a96ff; --soft: #eceeff; --accent-ink: #3d4bd6; }
   body[data-app="doc"]   { --accent: #2f6bff; --accent2: #6a9bff; --soft: #e9f0ff; --accent-ink: #1d4fd8; }
   body[data-app="slide"] { --accent: #f0592b; --accent2: #ff9158; --soft: #fff0e9; --accent-ink: #c8421a; }
   body[data-app="hwp"]   { --accent: #12a08a; --accent2: #3cc9b0; --soft: #e2f7f3; --accent-ink: #0b7d6b; }
@@ -154,6 +155,35 @@
   #top button { display: inline-flex; align-items: center; gap: 8px; }
   #top button .ico { width: 17px; height: 17px; }
   #top button[data-new]::before { display: none !important; }
+  body[data-app="home"] :is(#save, #saveas, #fname) { display: none; }
+  #home { max-width: 920px; margin: 0 auto; padding: 44px 28px 60px; }
+  #home h2 { margin: 0 0 16px; font-size: 20px; font-weight: 700; color: #1d2433; }
+  #home .sec { margin-top: 38px; }
+  #home .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  #home .card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 22px 20px; border-radius: 18px; background: #fff; border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(20,30,60,.05), 0 8px 24px rgba(20,30,60,.06); transition: transform .15s, box-shadow .15s, border-color .15s; }
+  #home .card:hover, #home .card:focus-visible { transform: translateY(-3px); border-color: var(--c); box-shadow: 0 2px 4px rgba(20,30,60,.06), 0 14px 32px rgba(20,30,60,.12); }
+  #home .card .ci { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--c); color: #fff; margin-bottom: 8px; }
+  #home .card .ci .ico { width: 24px; height: 24px; }
+  #home .card b { font-size: 16px; color: #1d2433; }
+  #home .card span { font-size: 12.5px; color: var(--muted); }
+  #home .openbox { display: flex; align-items: center; gap: 18px; padding: 20px 24px; border-radius: 18px; border: 2px dashed #c5cbe0; background: rgba(255,255,255,.6); }
+  #home .openbox.drag { border-color: var(--accent); background: var(--soft); }
+  #home .openbox p { margin: 0; flex: 1; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+  #home .openbox button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; box-shadow: 0 6px 16px rgba(91,108,255,.35); }
+  #home .openbox button .ico { width: 18px; height: 18px; }
+  #home .openbox button:hover { filter: brightness(1.06); }
+  #home .recent { display: flex; flex-direction: column; gap: 6px; }
+  #home .rec { all: unset; cursor: pointer; display: flex; align-items: center; gap: 14px; padding: 11px 16px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
+  #home .rec:hover { border-color: var(--accent); background: var(--soft); }
+  #home .rec .ri { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--c); color: #fff; flex: none; }
+  #home .rec .ri .ico { width: 17px; height: 17px; }
+  #home .rec b { font-weight: 600; font-size: 14px; color: #1d2433; }
+  #home .rec small { display: block; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 560px; }
+  #home .rec time { margin-left: auto; font-size: 12px; color: var(--muted); flex: none; }
+  #home .empty { color: var(--muted); font-size: 13.5px; padding: 6px 2px; }
+  #home .clear { all: unset; cursor: pointer; font-size: 12px; color: var(--muted); float: right; margin-top: 6px; }
+  #home .clear:hover { color: var(--accent-ink); }
+  @media (max-width: 900px) { #home .cards { grid-template-columns: repeat(2, 1fr); } }
   @media print {
     #top, #tools, #msg, #thumbs, #notes, #shbar, #shtabs { display: none !important; }
     body { display: block; height: auto; background: #fff; } #stage { overflow: visible; padding: 0; background: #fff; }
@@ -161,8 +191,9 @@
   }
 </style>
 </head>
-<body data-app="doc">
+<body data-app="home">
 <div id="top">
+  <button id="homebtn" title="홈 화면">홈</button>
   <button data-new="doc">문서</button>
   <button data-new="slide">프레젠테이션</button>
   <button data-new="hwp">한글</button>

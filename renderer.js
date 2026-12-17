@@ -228,21 +228,46 @@ function show(kind, data, file) {
   else Sheet.draw(data, stage, tools);
   title(file);
 }
+// ---------- 홈 화면 ----------
+const KINDS = { doc: ['문서', '.docx', '#2f6bff', 'appdoc'], slide: ['프레젠테이션', '.pptx', '#f0592b', 'appslide'], hwp: ['한글', '.hwpx', '#12a08a', 'apphwp'], sheet: ['표 계산', '.xlsx', '#1f9d55', 'appsheet'] };
+const recents = () => { try { return JSON.parse(localStorage.getItem('recent')) || []; } catch { return []; } };
+const addRecent = (file, kind) => { if (file) localStorage.setItem('recent', JSON.stringify([{ file, kind, t: Date.now() }, ...recents().filter((x) => x.file !== file)].slice(0, 10))); };
+const ago = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? m + '분 전' : m < 1440 ? Math.floor(m / 60) + '시간 전' : Math.floor(m / 1440) + '일 전'; };
+function home() {
+  cur = { kind: null, file: null };
+  document.body.dataset.app = 'home';
+  tools.innerHTML = ''; stage.innerHTML = ''; $('#cnt').textContent = ''; title(null); document.title = '홈';
+  const rc = recents();
+  stage.innerHTML = `<div id="home">
+    <h2>새로 만들기</h2>
+    <div class="cards">${Object.entries(KINDS).map(([k, [n, ext, c, ic]]) => `<button class="card" data-k="${k}" style="--c:${c}"><div class="ci">${Icons.svg(ic)}</div><b>${n}</b><span>${ext}</span></button>`).join('')}</div>
+    <div class="sec"><h2>파일 열기</h2><div class="openbox" id="dz"><p>내 컴퓨터의 문서를 열어 보세요.<br>파일을 이 칸으로 끌어다 놓아도 됩니다. (.docx .pptx .hwpx .xlsx)</p><button id="hopen">${Icons.svg('open')}파일 열기</button></div></div>
+    <div class="sec"><h2>최근 문서${rc.length ? '<button class="clear" id="hclr">목록 지우기</button>' : ''}</h2>
+    <div class="recent">${rc.length ? rc.map((x, i) => { const [n, , c, ic] = KINDS[x.kind]; return `<button class="rec" data-i="${i}" style="--c:${c}"><div class="ri">${Icons.svg(ic)}</div><div><b>${escH(base(x.file))}</b><small>${escH(x.file)}</small></div><time>${ago(x.t)}</time></button>`; }).join('') : '<div class="empty">아직 연 문서가 없습니다</div>'}</div></div>
+  </div>`;
+  const h = $('#home');
+  h.querySelectorAll('.card').forEach((b) => { b.onclick = () => NEW[b.dataset.k](); });
+  $('#hopen').onclick = () => openFile();
+  h.querySelectorAll('.rec').forEach((b) => { b.onclick = () => openFile(rc[b.dataset.i].file); });
+  if ($('#hclr')) $('#hclr').onclick = () => { localStorage.removeItem('recent'); home(); };
+  const dz = $('#dz');
+  dz.addEventListener('dragenter', () => dz.classList.add('drag')); dz.addEventListener('dragleave', () => dz.classList.remove('drag')); dz.addEventListener('drop', () => dz.classList.remove('drag'));
+}
 function title(f) { $('#fname').textContent = f ? base(f) : '(저장 안 됨)'; $('#fname').title = f || ''; document.title = (f ? base(f) + ' - ' : '') + '미니오피스'; }
 const collect = () => (cur.kind === 'doc' || cur.kind === 'hwp' ? Ed.collect() : cur.kind === 'slide' ? Slides.collect() : Sheet.collect());
 
 async function openFile(file) {
   const r = await api.open(file);
   if (!r) return;
-  if (r.error) return msg('열기 실패: ' + r.error);
-  show(r.kind, r.data, r.file); msg('열었습니다');
+  if (r.error) { if (file) localStorage.setItem('recent', JSON.stringify(recents().filter((x) => x.file !== file))); return msg('열기 실패: ' + r.error); }
+  show(r.kind, r.data, r.file); addRecent(r.file, r.kind); msg('열었습니다');
 }
 async function save(saveAs) {
   if (!cur.kind) return msg('먼저 문서를 만들거나 열어 주세요');
   const r = await api.save({ kind: cur.kind, file: cur.file, data: collect(), saveAs });
   if (!r) return;
   if (r.error) return msg('저장 실패: ' + r.error);
-  cur.file = r.file; title(r.file); msg('저장했습니다: ' + r.file);
+  cur.file = r.file; addRecent(r.file, cur.kind); title(r.file); msg('저장했습니다: ' + r.file);
 }
 const NEW = { doc: () => show('doc', ''), slide: () => show('slide', []), hwp: () => show('hwp', []), sheet: () => show('sheet', null) };
 document.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => NEW[b.dataset.new](); });
@@ -261,15 +286,16 @@ document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(api.pathOf(f)); });
 
 // 상단 버튼에 아이콘 넣기
-const TOPI = { '[data-new="doc"]': 'appdoc', '[data-new="slide"]': 'appslide', '[data-new="hwp"]': 'apphwp', '[data-new="sheet"]': 'appsheet', '#open': 'open', '#saveas': 'saveas', '#save': 'save' };
+const TOPI = { '#homebtn': 'home', '[data-new="doc"]': 'appdoc', '[data-new="slide"]': 'appslide', '[data-new="hwp"]': 'apphwp', '[data-new="sheet"]': 'appsheet', '#open': 'open', '#saveas': 'saveas', '#save': 'save' };
 for (const [sel, ic] of Object.entries(TOPI)) $(sel).insertAdjacentHTML('afterbegin', Icons.svg(ic));
 
+$('#homebtn').onclick = () => { if (!cur.kind || confirm('저장하지 않은 내용은 사라집니다. 홈으로 갈까요?')) home(); };
+home();
 api.onOpen((f) => openFile(f)); // 파일 더블클릭 / 다른 창에서 넘어온 파일
 
 window.__open = openFile; // 테스트용
 window.__collect = collect;
 window.__save = (file) => api.save({ kind: cur.kind, file, data: collect() });
-show('doc', '');
 
 // ---------- 확대/축소 (상태 막대 버튼, Ctrl +/-/0, Ctrl+휠·핀치) ----------
 const Z = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];

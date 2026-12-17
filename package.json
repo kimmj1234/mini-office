@@ -1,6 +1,6 @@
 {
   "name": "mini-office",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "문서·슬라이드·한글·표 편집기",
   "main": "main.js",
   "scripts": {
@@ -108,7 +108,8 @@
       {
         "provider": "github",
         "owner": "kimmj1234",
-        "repo": "mini-office"
+        "repo": "mini-office",
+        "releaseType": "release"
       }
     ]
   },
