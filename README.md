@@ -19,3 +19,14 @@ npm run release   # 버전 +0.0.1, 태그 푸시 → GitHub Actions가 빌드·�
 ```bash
 npm ci && node mkfonts.js && npm start
 ```
+
+## Code signing policy
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Releases are built from this repository by GitHub Actions only (`.github/workflows/release.yml`); no binary is built or signed by hand.
+
+## Privacy policy
+This program does not collect or transmit any personal data. Documents stay on your computer.
+The only network access is the auto-update check against this repository's GitHub Releases.
+
+## License
+[MIT](LICENSE)
