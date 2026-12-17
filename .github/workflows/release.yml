@@ -1,0 +1,21 @@
+# v1.2.3 같은 태그를 푸시하면 Windows 설치 파일을 만들어 GitHub 릴리스에 올린다.
+# 설치된 앱은 이 릴리스(latest.yml)를 확인해 스스로 업데이트한다.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node test.js
+      - run: node mkfonts.js
+      - run: npx electron-builder --win nsis --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

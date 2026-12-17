@@ -1,0 +1,289 @@
+const $ = (s) => document.querySelector(s);
+const stage = $('#stage'), tools = $('#tools');
+let cur = { kind: null, file: null };
+const msg = (t) => { $('#status').textContent = t; };
+const base = (f) => f.split(/[\\/]/).pop();
+const escH = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+// ================= 문서 / 한글 편집기 =================
+const Ed = (() => {
+  let page, kind, saved = null;
+  const B = UI.btn;
+  document.addEventListener('selectionchange', () => {
+    if (!page) return;
+    const s = getSelection();
+    if (s.rangeCount && page.contains(s.anchorNode)) saved = s.getRangeAt(0).cloneRange();
+  });
+  const restore = () => { page.focus(); if (saved) { const s = getSelection(); s.removeAllRanges(); s.addRange(saved); } };
+  const keepSel = () => { const s = getSelection(); if (s.rangeCount && page.contains(s.anchorNode)) saved = s.getRangeAt(0).cloneRange(); };
+  const ex = (cmd, arg) => { restore(); document.execCommand('styleWithCSS', false, true); document.execCommand(cmd, false, arg); keepSel(); count(); };
+  const setSize = (pt) => {
+    restore();
+    document.execCommand('styleWithCSS', false, false);
+    document.execCommand('fontSize', false, '7');
+    document.execCommand('styleWithCSS', false, true);
+    const spans = [];
+    page.querySelectorAll('font[size="7"]').forEach((f) => { const sp = document.createElement('span'); sp.style.fontSize = pt + 'pt'; sp.append(...f.childNodes); f.replaceWith(sp); spans.push(sp); });
+    if (spans.length) { const rg = document.createRange(); rg.setStartBefore(spans[0]); rg.setEndAfter(spans.at(-1)); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); }
+    keepSel(); count();
+  };
+  const selBlocks = () => (saved ? [...page.children].filter((ch) => saved.intersectsNode(ch)) : []);
+  const cellOf = () => { const n = saved && saved.startContainer; return (n && (n.nodeType === 1 ? n : n.parentElement))?.closest('td,th'); };
+
+  function insertTable(r, c) {
+    r = Math.max(1, Math.min(30, +r || 2)); c = Math.max(1, Math.min(12, +c || 2));
+    const row = '<tr>' + '<td><br></td>'.repeat(c) + '</tr>';
+    ex('insertHTML', `<table><tbody>${row.repeat(r)}</tbody></table><p><br></p>`);
+  }
+  function tableOp(op) {
+    const td = cellOf(); if (!td) return msg('표 안의 칸을 먼저 선택하세요');
+    const tr = td.parentElement, tb = td.closest('table'), idx = td.cellIndex;
+    const blank = (cell) => { const n = cell.cloneNode(false); n.innerHTML = '<br>'; return n; };
+    if (op === 'addRow') { const n = tr.cloneNode(true); n.querySelectorAll('td,th').forEach((x) => { x.innerHTML = '<br>'; }); tr.after(n); }
+    else if (op === 'addCol') [...tb.rows].forEach((row) => { const c = row.cells[idx]; if (c) c.after(blank(c)); });
+    else if (op === 'delRow') { if (tb.rows.length > 1) tr.remove(); else tb.remove(); }
+    else if (op === 'delCol') { if (tr.cells.length > 1) [...tb.rows].forEach((row) => row.cells[idx]?.remove()); else tb.remove(); }
+    else if (op === 'delTable') tb.remove();
+    count();
+  }
+
+  // 찾기 / 바꾸기
+  const textNodes = () => { const w = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), out = []; for (let n; (n = w.nextNode());) out.push(n); return out; };
+  function findNext(q) {
+    if (!q) return false;
+    const nodes = textNodes(), s = getSelection();
+    const start = saved && !saved.collapsed ? saved.endContainer : saved?.startContainer, off = saved ? (saved.collapsed ? saved.startOffset : saved.endOffset) : 0;
+    let i = Math.max(0, nodes.indexOf(start)), first = true;
+    for (let n = 0; n <= nodes.length; n++, first = false) {
+      const node = nodes[(i + n) % nodes.length]; if (!node) return false;
+      const hay = node.nodeValue.toLowerCase(), from = n === 0 && start === node ? off : 0;
+      const at = hay.indexOf(q.toLowerCase(), from);
+      if (at >= 0) { const r = document.createRange(); r.setStart(node, at); r.setEnd(node, at + q.length); s.removeAllRanges(); s.addRange(r); saved = r.cloneRange(); node.parentElement.scrollIntoView({ block: 'center' }); return true; }
+    }
+    return false;
+  }
+  function replaceOne(q, rep) {
+    if (!q) return;
+    if (saved && !saved.collapsed && saved.toString().toLowerCase() === q.toLowerCase()) { restore(); document.execCommand('insertText', false, rep); }
+    msg(findNext(q) ? '찾았습니다' : '더 이상 없습니다');
+  }
+  function replaceAll(q, rep) {
+    if (!q) return;
+    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let n = 0;
+    textNodes().forEach((t) => { const v = t.nodeValue.replace(re, () => { n++; return rep; }); if (v !== t.nodeValue) t.nodeValue = v; });
+    msg(n + '건 바꿨습니다'); count();
+  }
+
+  function count() {
+    const t = page.innerText || '';
+    $('#cnt').textContent = `글자 ${t.replace(/\n/g, '').length} · 공백 제외 ${t.replace(/\s/g, '').length} · 단어 ${(t.match(/\S+/g) || []).length}`;
+  }
+
+  function draw(k, data, stage_, tools_) {
+    kind = k; saved = null;
+    stage_.className = '';
+    const r1 = UI.row(), r2 = UI.row(), r3 = UI.row();
+    const fam = ['Pretendard Variable', '맑은 고딕', '굴림', '돋움', '바탕', '궁서', 'Noto Sans KR', 'Nanum Gothic', 'IBM Plex Sans KR', 'Gowun Dodum', 'Noto Serif KR', 'Nanum Myeongjo', 'Gowun Batang', 'Song Myung', 'Black Han Sans', 'Do Hyeon', 'Jua', 'Gaegu', 'Hi Melody', 'Nanum Pen Script', 'Nanum Brush Script', 'Sunflower', 'Yeon Sung', 'Cute Font', 'East Sea Dokdo', 'Stylish', 'Poor Story', 'Gamja Flower', 'Single Day', 'Dokdo', 'Kirang Haerang', 'Gugi', 'Hahmlet', 'Arial', 'Times New Roman', 'Courier New'];
+    const I = UI.ib;
+    if (k === 'doc') {
+      r1.append(
+        I('undo', () => ex('undo'), '실행 취소 (Ctrl+Z)'), I('redo', () => ex('redo'), '다시 실행 (Ctrl+Y)'), UI.sep(),
+        UI.sel([['', '글꼴'], ...fam], (v) => ex('fontName', v), '글꼴'),
+        UI.sel([['', '크기'], 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72], (v) => setSize(+v), '글자 크기(pt)'), UI.sep(),
+        I('bold', () => ex('bold'), '굵게 (Ctrl+B)'), I('italic', () => ex('italic'), '기울임 (Ctrl+I)'), I('underline', () => ex('underline'), '밑줄 (Ctrl+U)'), I('strike', () => ex('strikeThrough'), '취소선'),
+        I('sub', () => ex('subscript'), '아래 첨자'), I('sup', () => ex('superscript'), '위 첨자'), UI.sep(),
+        UI.color('fontcolor', '#d93025', (v) => ex('foreColor', v), '글자색'), UI.color('marker', '#ffe14d', (v) => ex('hiliteColor', v), '형광펜'), I('eraser', () => ex('removeFormat'), '서식 지우기'),
+      );
+      r2.append(
+        UI.sel([['', '스타일'], ['P', '본문'], ['H1', '제목 1'], ['H2', '제목 2'], ['H3', '제목 3'], ['H4', '제목 4']], (v) => ex('formatBlock', v), '문단 스타일'), UI.sep(),
+        I('alignl', () => ex('justifyLeft'), '왼쪽 맞춤'), I('alignc', () => ex('justifyCenter'), '가운데 맞춤'), I('alignr', () => ex('justifyRight'), '오른쪽 맞춤'), I('alignj', () => ex('justifyFull'), '양쪽 맞춤'), UI.sep(),
+        I('ul', () => ex('insertUnorderedList'), '글머리 기호 목록'), I('ol', () => ex('insertOrderedList'), '번호 목록'), I('outdent', () => ex('outdent'), '내어쓰기'), I('indent', () => ex('indent'), '들여쓰기'),
+        UI.sel([['', '줄 간격'], '1.0', '1.15', '1.5', '2.0'], (v) => selBlocks().forEach((b) => { b.style.lineHeight = v; }), '줄 간격'), UI.sep(),
+      );
+      const tr = UI.num(3, 1, 30, '행'), tc = UI.num(3, 1, 12, '열');
+      const url = UI.text('링크 주소 https://', 160);
+      r3.append(
+        I('table', () => insertTable(tr.value, tc.value), '표 삽입', '표'), tr, '×', tc, UI.sep(),
+        I('rowadd', () => tableOp('addRow'), '행 추가'), I('rowdel', () => tableOp('delRow'), '행 삭제'), I('coladd', () => tableOp('addCol'), '열 추가'), I('coldel', () => tableOp('delCol'), '열 삭제'), I('tabledel', () => tableOp('delTable'), '표 삭제'), UI.sep(),
+        I('image', () => UI.pickImage((d, err) => (err ? msg(err) : ex('insertImage', d))), '그림 넣기', '그림'),
+        I('play', () => UI.pickVideo((d, err, name) => (err ? msg(err) : ex('insertHTML', `<video controls src="${d}" data-name="${escH(name).replace(/"/g, '&quot;')}"></video><p><br></p>`))), '영상 넣기 (편집기에서 재생, docx에는 파일 이름만 저장)', '영상'), UI.sep(),
+        url, I('link', () => { const u = /^(https?:|mailto:)/i.test(url.value.trim()) ? url.value.trim() : 'https://' + url.value.trim(); if (url.value.trim()) ex('createLink', u); }, '링크 걸기'), I('unlink', () => ex('unlink'), '링크 해제'),
+      );
+    } else {
+      r1.append(I('undo', () => ex('undo'), '실행 취소 (Ctrl+Z)'), I('redo', () => ex('redo'), '다시 실행 (Ctrl+Y)'), UI.sep(), UI.mk('span', { className: 'hint', textContent: '한글 문서(hwpx)는 글자만 저장됩니다' }), UI.sep());
+    }
+    // 공통: 찾기/바꾸기, 확대, 인쇄, PDF
+    const f = UI.text('찾을 내용'), rp = UI.text('바꿀 내용');
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); msg(findNext(f.value) ? '찾았습니다' : '찾을 수 없습니다'); } });
+    const rf = k === 'doc' ? r2 : r1;
+    rf.append(
+      f, I('search', () => msg(findNext(f.value) ? '찾았습니다' : '찾을 수 없습니다'), '찾기'), rp, UI.btn('바꾸기', () => replaceOne(f.value, rp.value), '바꾸기'), UI.btn('모두 바꾸기', () => replaceAll(f.value, rp.value), '모두 바꾸기'), UI.sep(),
+      I('print', () => window.print(), '인쇄 (Ctrl+P)'), I('pdf', async () => { const r = await api.pdf(); if (r) msg(r.error ? 'PDF 실패: ' + r.error : 'PDF 저장: ' + r.file); }, 'PDF로 저장', 'PDF'),
+    );
+    tools_.append(r1, ...(k === 'doc' ? [r2, r3] : []));
+
+    page = UI.mk('div', { className: 'page ' + k, id: 'page', contentEditable: 'true', spellcheck: false });
+    page.innerHTML = k === 'doc' ? data || '<p><br></p>' : (data.length ? data : ['']).map((t) => `<div>${escH(t) || '<br>'}</div>`).join('');
+    page.addEventListener('input', count);
+    page.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[href]'); if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); api.external(a.href); } else if (a) msg('Ctrl + 클릭으로 링크를 엽니다'); });
+    if (k === 'hwp') page.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
+    stage_.append(page); count();
+  }
+
+  // ---------- 화면 → 저장 데이터 ----------
+  const hex = (c) => {
+    if (!c) return undefined;
+    let m = /^#([0-9a-f]{6})$/i.exec(c); if (m) return m[1].toUpperCase();
+    m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c); if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();
+    m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(c);
+    if (m && (m[4] === undefined || +m[4] > 0)) return [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join('').toUpperCase();
+    return undefined;
+  };
+  const pt = (s) => { const m = /^([\d.]+)(pt|px)$/.exec(s); return m ? (m[2] === 'pt' ? +m[1] : Math.round(+m[1] * 0.75 * 2) / 2) : undefined; };
+  function inline(n, st, out) {
+    if (n.nodeType === 3) { if (n.nodeValue) out.push({ t: n.nodeValue.replace(/ /g, ' '), ...st }); return; }
+    if (n.nodeType !== 1) return;
+    const tag = n.tagName, cs = n.style;
+    if (tag === 'BR') { out.push({ br: 1 }); return; }
+    if (tag === 'VIDEO') { out.push({ t: '▶ 영상: ' + (n.dataset.name || '영상'), i: 1 }); return; }
+    if (tag === 'IMG') {
+      let w = n.width || n.naturalWidth || 200, h = n.height || n.naturalHeight || 150;
+      if (w > 600) { h = Math.round((h * 600) / w); w = 600; }
+      out.push({ img: n.src, w, h }); return;
+    }
+    const s = { ...st }, td = cs.textDecorationLine || cs.textDecoration || '';
+    if (tag === 'B' || tag === 'STRONG' || /^(bold|[6-9]00)$/.test(cs.fontWeight)) s.b = 1;
+    if (tag === 'I' || tag === 'EM' || cs.fontStyle === 'italic') s.i = 1;
+    if (tag === 'U' || td.includes('underline')) s.u = 1;
+    if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL' || td.includes('line-through')) s.s = 1;
+    if (tag === 'SUB') s.sub = 1;
+    if (tag === 'SUP') s.sup = 1;
+    if (cs.color) s.color = hex(cs.color);
+    if (cs.backgroundColor) s.hl = hex(cs.backgroundColor);
+    if (cs.fontSize) s.sz = pt(cs.fontSize);
+    if (cs.fontFamily) s.font = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim();
+    if (tag === 'FONT') { if (n.color) s.color = hex(n.color); if (n.face) s.font = n.face; }
+    if (tag === 'A') { const h = n.getAttribute('href') || ''; if (/^(https?:|mailto:)/i.test(h)) s.link = h; }
+    n.childNodes.forEach((c) => inline(c, s, out));
+  }
+  const BLOCK = /^(P|H[1-6]|DIV|BLOCKQUOTE|PRE|UL|OL|TABLE)$/;
+  function attrs(el, ctx) {
+    const a = { ...ctx }, cs = el.style;
+    const h = /^H([1-6])$/.exec(el.tagName); if (h) a.h = +h[1];
+    if (cs.textAlign) a.align = cs.textAlign === 'justify' ? 'both' : cs.textAlign;
+    if (cs.lineHeight && !Number.isNaN(parseFloat(cs.lineHeight))) a.lh = parseFloat(cs.lineHeight);
+    if (cs.marginLeft) a.ind = (a.ind || 0) + (parseFloat(cs.marginLeft) || 0);
+    return a;
+  }
+  function runsOf(nodes) {
+    const runs = []; nodes.forEach((n) => inline(n, {}, runs));
+    while (runs.length && runs.at(-1).br) runs.pop(); // 크롬이 줄 끝에 붙이는 <br>
+    return runs.length ? runs : [{ t: '' }];
+  }
+  function blocksOf(root, ctx = {}) {
+    const out = []; let pend = [];
+    const flush = () => { if (pend.some((n) => n.nodeType !== 3 || n.nodeValue.trim())) out.push({ t: 'p', ...ctx, runs: runsOf(pend) }); pend = []; };
+    for (const n of root.childNodes) {
+      if (n.nodeType !== 1) { pend.push(n); continue; }
+      if (n.tagName === 'UL' || n.tagName === 'OL') { flush(); listBlocks(n, 0, out, ctx); }
+      else if (n.tagName === 'TABLE') { flush(); out.push({ t: 'table', rows: [...n.rows].map((tr) => [...tr.cells].map((td) => { const b = blocksOf(td); return b.length ? b : [{ t: 'p', runs: [{ t: '' }] }]; })) }); }
+      else if (BLOCK.test(n.tagName)) {
+        flush();
+        const a = attrs(n, ctx);
+        if ([...n.children].some((c) => BLOCK.test(c.tagName))) out.push(...blocksOf(n, a));
+        else out.push({ t: 'p', ...a, runs: runsOf([...n.childNodes]) });
+      } else pend.push(n);
+    }
+    flush();
+    return out;
+  }
+  function listBlocks(list, lvl, out, ctx) {
+    const type = list.tagName === 'OL' ? 'ol' : 'ul';
+    for (const li of list.children) {
+      if (li.tagName !== 'LI') continue;
+      const a = attrs(li, ctx), own = [...li.childNodes].filter((c) => !(c.nodeType === 1 && /^(UL|OL)$/.test(c.tagName)));
+      const lr = runsOf(own); while (lr.length > 1 && lr[0].br) lr.shift();
+      out.push({ t: 'p', ...a, list: type, lvl, runs: lr });
+      [...li.children].filter((c) => /^(UL|OL)$/.test(c.tagName)).forEach((c) => listBlocks(c, lvl + 1, out, ctx));
+    }
+  }
+  const collectDoc = () => { const b = blocksOf(page); return b.length ? b : [{ t: 'p', runs: [{ t: '' }] }]; };
+  const collectText = () => [...page.childNodes].map((n) => (n.nodeType === 3 ? n.nodeValue : (n.innerText ?? n.textContent).replace(/\n$/, '')));
+  return { draw, collect: () => (kind === 'doc' ? collectDoc() : collectText()), count };
+})();
+
+// ================= 앱 공통 =================
+function show(kind, data, file) {
+  cur = { kind, file: file || null };
+  document.body.dataset.app = kind;
+  tools.innerHTML = ''; stage.innerHTML = ''; $('#cnt').textContent = '';
+  if (kind === 'doc' && data && typeof data === 'object') {
+    let html = data.html;
+    try { if (data.raw) html = DocxHtml.convert(data.raw); } catch (e) { console.warn('서식 변환 실패, 기본 변환 사용:', e); }
+    data = html;
+  }
+  if (kind === 'doc' || kind === 'hwp') Ed.draw(kind, data, stage, tools);
+  else if (kind === 'slide') Slides.draw(data, stage, tools);
+  else Sheet.draw(data, stage, tools);
+  title(file);
+}
+function title(f) { $('#fname').textContent = f ? base(f) : '(저장 안 됨)'; $('#fname').title = f || ''; document.title = (f ? base(f) + ' - ' : '') + '미니오피스'; }
+const collect = () => (cur.kind === 'doc' || cur.kind === 'hwp' ? Ed.collect() : cur.kind === 'slide' ? Slides.collect() : Sheet.collect());
+
+async function openFile(file) {
+  const r = await api.open(file);
+  if (!r) return;
+  if (r.error) return msg('열기 실패: ' + r.error);
+  show(r.kind, r.data, r.file); msg('열었습니다');
+}
+async function save(saveAs) {
+  if (!cur.kind) return msg('먼저 문서를 만들거나 열어 주세요');
+  const r = await api.save({ kind: cur.kind, file: cur.file, data: collect(), saveAs });
+  if (!r) return;
+  if (r.error) return msg('저장 실패: ' + r.error);
+  cur.file = r.file; title(r.file); msg('저장했습니다: ' + r.file);
+}
+const NEW = { doc: () => show('doc', ''), slide: () => show('slide', []), hwp: () => show('hwp', []), sheet: () => show('sheet', null) };
+document.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => NEW[b.dataset.new](); });
+$('#open').onclick = () => openFile();
+$('#save').onclick = () => save(false);
+$('#saveas').onclick = () => save(true);
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const k = e.key.toLowerCase();
+  if (k === 's') { e.preventDefault(); save(e.shiftKey); }
+  else if (k === 'o') { e.preventDefault(); openFile(); }
+  else if (k === 'p' && cur.kind) { e.preventDefault(); window.print(); }
+});
+// 파일 끌어다 놓기
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(api.pathOf(f)); });
+
+// 상단 버튼에 아이콘 넣기
+const TOPI = { '[data-new="doc"]': 'appdoc', '[data-new="slide"]': 'appslide', '[data-new="hwp"]': 'apphwp', '[data-new="sheet"]': 'appsheet', '#open': 'open', '#saveas': 'saveas', '#save': 'save' };
+for (const [sel, ic] of Object.entries(TOPI)) $(sel).insertAdjacentHTML('afterbegin', Icons.svg(ic));
+
+api.onOpen((f) => openFile(f)); // 파일 더블클릭 / 다른 창에서 넘어온 파일
+
+window.__open = openFile; // 테스트용
+window.__collect = collect;
+window.__save = (file) => api.save({ kind: cur.kind, file, data: collect() });
+show('doc', '');
+
+// ---------- 확대/축소 (상태 막대 버튼, Ctrl +/-/0, Ctrl+휠·핀치) ----------
+const Z = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+function setZoom(z) {
+  z = Math.min(3, Math.max(0.5, z)); api.setZoom(z); localStorage.setItem('zoom', z);
+  $('#zv').textContent = Math.round(z * 100) + '%';
+}
+const stepZoom = (d) => { const c = api.getZoom(); setZoom(d > 0 ? Z.find((v) => v > c + 0.001) || 3 : [...Z].reverse().find((v) => v < c - 0.001) || 0.5); };
+$('#zo').onclick = () => stepZoom(-1); $('#zi').onclick = () => stepZoom(1); $('#zv').onclick = () => setZoom(1);
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  if (e.key === '=' || e.key === '+') { e.preventDefault(); stepZoom(1); }
+  else if (e.key === '-' || e.key === '_') { e.preventDefault(); stepZoom(-1); }
+  else if (e.key === '0') { e.preventDefault(); setZoom(1); }
+});
+document.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(api.getZoom() * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); } }, { passive: false });
+setZoom(+localStorage.getItem('zoom') || 1);

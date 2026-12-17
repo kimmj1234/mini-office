@@ -1,0 +1,91 @@
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+const { FILTERS, KIND, readFile, toBuffer } = require('./io');
+
+ipcMain.handle('open', async (e, file) => {
+  try {
+    if (!file) {
+      const r = await dialog.showOpenDialog({ filters: [{ name: '모든 문서', extensions: Object.keys(KIND) }, ...Object.values(FILTERS).flat()] });
+      if (r.canceled) return null;
+      file = r.filePaths[0];
+    }
+    return await readFile(file);
+  } catch (err) { return { error: String(err.message || err) }; }
+});
+
+ipcMain.handle('save', async (e, { kind, file, data, saveAs }) => {
+  try {
+    if (!file || saveAs) {
+      const r = await dialog.showSaveDialog({ filters: FILTERS[kind], defaultPath: file });
+      if (r.canceled) return null;
+      file = r.filePath;
+    }
+    fs.writeFileSync(file, await toBuffer(kind, data));
+    return { file };
+  } catch (err) { return { error: String(err.message || err) }; }
+});
+
+// 링크는 http(s)/mailto 만 기본 브라우저로 연다
+ipcMain.handle('external', (e, u) => { if (/^(https?:|mailto:)/i.test(String(u))) return shell.openExternal(String(u)); });
+
+ipcMain.handle('pdf', async (e) => {
+  try {
+    const r = await dialog.showSaveDialog({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (r.canceled) return null;
+    fs.writeFileSync(r.filePath, await e.sender.printToPDF({ pageSize: 'A4', printBackground: true }));
+    return { file: r.filePath };
+  } catch (err) { return { error: String(err.message || err) }; }
+});
+
+// ---- 파일 열기: 더블클릭/명령줄/이미 실행 중인 창으로 열기 ----
+// 문서 파일 경로만 통과시킨다(확장자 확인 + 실제 파일 존재)
+const fileArg = (argv) => argv.slice(1).find((x) => !x.startsWith('-') && KIND[path.extname(x).slice(1).toLowerCase()] && fs.existsSync(x));
+let win = null, pending = fileArg(process.argv);
+const openInWin = (file) => {
+  if (!file) return;
+  if (win && !win.webContents.isLoading()) {
+    if (process.env.OFFICE_SHOT) console.log('SEND open-path', file);
+    win.webContents.send('open-path', file);
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  } else pending = file;
+};
+if (!app.requestSingleInstanceLock()) app.quit(); // 이미 실행 중이면 그쪽 창으로 파일을 넘기고 종료
+app.on('second-instance', (e, argv) => { console.log('SECOND-INSTANCE', JSON.stringify(argv), '->', fileArg(argv)); openInWin(fileArg(argv)); });
+app.on('open-file', (e, f) => { e.preventDefault(); openInWin(f); }); // macOS
+
+// GitHub 릴리스에 새 버전이 올라오면 백그라운드로 내려받고, 끝나면 다시 시작을 묻는다(설치된 앱에서만 동작)
+function setupUpdate() {
+  if (!app.isPackaged) return;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.on('error', () => {}); // 오프라인 등은 조용히 넘어간다
+  autoUpdater.on('update-downloaded', async (info) => {
+    const r = await dialog.showMessageBox(win, { type: 'info', buttons: ['지금 다시 시작', '나중에'], defaultId: 0, message: `새 버전 ${info.version} 이(가) 준비됐습니다`, detail: '다시 시작하면 업데이트가 설치됩니다. 저장하지 않은 내용은 먼저 저장하세요. "나중에"를 고르면 앱을 닫을 때 설치됩니다.' });
+    if (r.response === 0) autoUpdater.quitAndInstall(true, true);
+  });
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check(); setInterval(check, 6 * 3600 * 1000);
+}
+
+app.whenReady().then(() => {
+  win = new BrowserWindow({ width: 1200, height: 800, minWidth: 900, minHeight: 600, title: '미니오피스', backgroundColor: '#eceff5', webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+  win.setMenuBarVisibility(false);
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('file:')) e.preventDefault(); });
+  setupUpdate();
+  if (process.env.OFFICE_SHOT) win.webContents.on('console-message', (e, ...a) => console.log('RENDERER:', JSON.stringify(a).slice(0, 300)));
+  win.loadFile('index.html');
+  win.webContents.on('did-finish-load', () => { if (pending) { const f = pending; pending = null; win.webContents.send('open-path', f); } });
+  // 테스트용: OFFICE_OPEN=파일 OFFICE_SHOT=png 경로로 열고 캡처 후 종료 (OFFICE_WAIT=대기 ms)
+  if (process.env.OFFICE_SHOT) {
+    win.webContents.once('did-finish-load', async () => {
+      if (process.env.OFFICE_OPEN) await win.webContents.executeJavaScript(`window.__open(${JSON.stringify(process.env.OFFICE_OPEN)})`);
+      if (process.env.OFFICE_EVAL) { const r = await win.webContents.executeJavaScript(fs.readFileSync(process.env.OFFICE_EVAL, 'utf8')); if (r !== undefined) console.log('EVAL:', JSON.stringify(r)); }
+      setTimeout(async () => { if (process.env.OFFICE_WAIT) console.log('TITLE', await win.webContents.executeJavaScript('document.title + " | " + document.body.dataset.app'));
+        fs.writeFileSync(process.env.OFFICE_SHOT, (await win.webContents.capturePage()).toPNG()); app.quit(); }, +process.env.OFFICE_WAIT || 800);
+    });
+  }
+});
+app.on('window-all-closed', () => app.quit());
