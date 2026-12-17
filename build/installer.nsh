@@ -10,3 +10,11 @@
 !macro customWelcomePage
   !insertmacro MUI_PAGE_WELCOME
 !macroend
+
+; 실행 중인 미니오피스는 물어보지 않고 강제로 끈다(설치·제거·업데이트 때 "닫을 수 없습니다" 창 방지).
+; 이전 버전은 electron-builder가 설치 직전에 자동으로 제거한다. 내 설정·자동 저장 사본은 AppData에 남는다.
+!macro customCheckAppRunning
+  nsExec::Exec 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+  Pop $0
+  Sleep 1500
+!macroend
